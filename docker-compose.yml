@@ -1,0 +1,71 @@
+name: relay
+
+x-python-env: &python-env
+  RELAY_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD:?copy .env.example to .env}@postgres:5432/${POSTGRES_DB}
+  RELAY_REDIS_URL: redis://redis:6379/0
+  RELAY_SECRET_KEY: ${RELAY_SECRET_KEY:?copy .env.example to .env}
+  RELAY_SESSION_COOKIE_SECURE: ${RELAY_SESSION_COOKIE_SECURE:-false}
+  RELAY_DEFAULT_RATE_LIMIT_PER_MINUTE: ${RELAY_DEFAULT_RATE_LIMIT_PER_MINUTE:-60}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "${POSTGRES_HOST_PORT:-5433}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_HOST_PORT:-6380}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    build: ./python
+    command: ["sh", "-c", "alembic upgrade head && relay bootstrap"]
+    environment:
+      <<: *python-env
+      RELAY_ADMIN_EMAIL: ${RELAY_ADMIN_EMAIL:-}
+      RELAY_ADMIN_PASSWORD: ${RELAY_ADMIN_PASSWORD:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build: ./python
+    command: ["uvicorn", "relay.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      <<: *python-env
+    ports:
+      - "${API_HOST_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:
+  redisdata:

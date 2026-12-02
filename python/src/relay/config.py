@@ -1,0 +1,30 @@
+"""Application settings, read from environment variables prefixed with RELAY_."""
+
+from functools import lru_cache
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="RELAY_", env_file=("../.env", ".env"), extra="ignore"
+    )
+
+    database_url: str = "postgresql+asyncpg://relay:relay@localhost:5433/relay"
+    redis_url: str = "redis://localhost:6380/0"
+
+    secret_key: SecretStr = Field(min_length=16)
+    session_cookie_name: str = "relay_session"
+    session_cookie_secure: bool = False
+    session_max_age_s: int = 60 * 60 * 24 * 7
+
+    default_rate_limit_per_minute: int = Field(default=60, ge=1)
+
+    admin_email: str | None = None
+    admin_password: SecretStr | None = None
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
