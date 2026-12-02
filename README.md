@@ -33,13 +33,13 @@ The local HTTP proxy gateway listens on `127.0.0.1:8081`.
 ## Search the wider web
 
 1. Open the [dashboard](http://localhost:3000), sign in, enter a phrase, choose route A or B, and press **Search web**.
-2. Select **Scrape this page** under a result. Relay fetches the selected page on the same route and displays up to 6,000 characters of text, its source and fetch time.
+2. Select **Scrape this page** under a result. Relay fetches the selected page on the same route and displays up to 30,000 characters, the available character count, source and fetch time.
 
 Mwmbl’s free anonymous service works without a search key. Its published allowance is 1,000 requests per month and one per second per public IP. [Provider details](https://developer.mwmbl.org/)
 
-When Mwmbl returns no eligible links, Relay looks up the same phrase using Exa’s free web search on the selected Docker route. The results identify their provider. [Exa search](https://exa.ai/mcp)
+Relay checks whether the first five Mwmbl results contain the main search terms. Weak or empty matches trigger a lookup through Exa on the selected Docker route. The dashboard names the provider whose results it displays. [Exa search](https://exa.ai/mcp)
 
-Some sites load their text with JavaScript. When the fetched HTML contains only a page description, the dashboard labels it as such.
+For pages with scripts and fewer than 300 characters of body text, Relay fetches up to eight permitted scripts and stylesheets from the same site through the selected route. A separate network-isolated Chromium container opens the page with these resources. Relay reads the main content if present and labels browser-rendered text. If rendering adds no text, the dashboard shows available HTML text or the site’s description. Pages that require sign-in, third-party assets or additional API calls may return a partial extract.
 
 To use Brave Search, set `RELAY_BRAVE_SEARCH_API_KEY` in `.env`. Run `docker compose up -d web-route-a web-route-b` after changing the provider key or proxies.
 

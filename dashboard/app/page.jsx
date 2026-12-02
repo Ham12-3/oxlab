@@ -242,7 +242,7 @@ export default function WebSearch() {
               <small>
                 Search provider ·{" "}
                 {network.provider === "Mwmbl"
-                  ? "Mwmbl, then Exa for empty results"
+                  ? "Mwmbl, with Exa for weak or empty matches"
                   : network.provider}
               </small>
             )}
@@ -298,12 +298,22 @@ export default function WebSearch() {
                       <h3>
                         {page.text_source === "description"
                           ? "Site-provided page description"
-                          : "Extracted page text"}
+                          : page.text_source === "rendered"
+                            ? "Browser-rendered page text"
+                            : "Extracted page text"}
                       </h3>
                       <a href={page.url} target="_blank" rel="noreferrer">
                         {page.title || page.url}
                       </a>
-                      <p>{page.text}</p>
+                      <small>
+                        {page.total_characters > page.text.length
+                          ? "Showing the first " +
+                            page.text.length.toLocaleString() +
+                            " of "
+                          : ""}
+                        {page.total_characters.toLocaleString()} characters
+                      </small>
+                      <p className="page-text">{page.text}</p>
                       <RouteLabel network={page.network} />
                       <small>
                         Fetched {new Date(page.fetched_at).toLocaleString()}

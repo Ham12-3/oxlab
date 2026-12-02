@@ -29,6 +29,7 @@ CMD ["uvicorn", "relay.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
 FROM base AS browser-worker
 RUN apt-get update && apt-get install -y --no-install-recommends chromium libatomic1 && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid 10001 relay
+RUN install -d -o relay -g relay /run/relay-render
 COPY --from=app /app /app
 USER relay
 

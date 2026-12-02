@@ -176,6 +176,9 @@ select {
 .search-inputs button {
   min-height: 43px;
 }
+.page-text {
+  white-space: pre-line;
+}
 .route-line {
   display: flex;
   align-items: center;

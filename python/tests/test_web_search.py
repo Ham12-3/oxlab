@@ -2,6 +2,7 @@
 
 import json
 from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -11,6 +12,7 @@ from pydantic import SecretStr
 from relay.api.routers import web
 from relay.config import Settings, WebRouteSettings
 from relay.scraper import web_page, web_route
+from relay.scraper.render_service import Rendered
 from tests.conftest import AccountFactory, login
 
 
@@ -134,7 +136,7 @@ async def test_key_free_search_and_internal_auth(monkeypatch: pytest.MonkeyPatch
             json={
                 "results": [
                     {
-                        "title": "Solar panels",
+                        "title": "Solar power panels",
                         "content": "Convert sunlight",
                         "url": "https://energy.example/",
                     }
@@ -160,12 +162,17 @@ async def test_key_free_search_and_internal_auth(monkeypatch: pytest.MonkeyPatch
         assert result.json()["hits"][0]["snippet"] == "Convert sunlight"
 
 
-async def test_empty_search_then_description_only_page(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    "weak_hits", [[], [{"title": "Weather", "url": "https://weather.test/", "content": "Forecast"}]]
+)
+async def test_low_relevance_then_description_only_page(
+    monkeypatch: pytest.MonkeyPatch, weak_hits: list[dict[str, str]]
+) -> None:
     config = WebRouteSettings(web_route="b", web_token=SecretStr("test-route-token-1234"))
 
     def internet(req: httpx.Request) -> httpx.Response:
         if req.url.host == "api.mwmbl.org":
-            return httpx.Response(200, json={"results": []})
+            return httpx.Response(200, json={"results": weak_hits})
         if req.url.host == "mcp.exa.ai":
             assert json.loads(req.content)["params"]["arguments"]["query"] == "example online"
             text = (
@@ -211,3 +218,26 @@ async def test_empty_search_then_description_only_page(monkeypatch: pytest.Monke
         page = (await client.post("/scrape", json={"url": result["hits"][0]["url"]})).json()
         assert page["text_source"] == "description"
         assert page["text"] == "From the live site."
+
+
+async def test_js_shell_prefers_rendered_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    rendered = Rendered(text="Content after JavaScript", length=24)
+    monkeypatch.setattr(web_page, "pinned_address", AsyncMock(return_value="1.1.1.1"))
+    render = AsyncMock(return_value=rendered)
+    monkeypatch.setattr(web_page, "render_thin_page", render)
+
+    def internet(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/robots.txt":
+            return httpx.Response(404)
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/html"},
+            text='<title>Demo</title><meta name="description" content="Short description">'
+            '<body>Loading...</body><script src="/app.js"></script>',
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(internet)) as client:
+        result = await web_page.scrape_page(client, "https://demo.example/")
+    render.assert_awaited_once()
+    assert result["text_source"] == "rendered" and result["text"] == rendered.text
+    assert result["total_characters"] == len(result["text"])

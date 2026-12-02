@@ -19,6 +19,8 @@ x-web-route: &web-route
   build: ./python
   command: ["uvicorn", "relay.scraper.web_route:app", "--host", "0.0.0.0", "--port", "8003"]
   networks: [web-routes]
+  volumes: [render-socket:/run/relay-render:ro]
+  depends_on: [web-renderer]
   restart: unless-stopped
 
 x-web-env: &web-env
@@ -26,6 +28,18 @@ x-web-env: &web-env
   RELAY_BRAVE_SEARCH_API_KEY: ${RELAY_BRAVE_SEARCH_API_KEY:-}
 
 services:
+  web-renderer:
+    build:
+      context: ./python
+      target: browser-worker
+    command: ["uvicorn", "relay.scraper.render_service:app", "--uds", "/run/relay-render/worker.sock"]
+    network_mode: none
+    init: true
+    mem_limit: 768m
+    pids_limit: 256
+    volumes: [render-socket:/run/relay-render]
+    restart: unless-stopped
+
   web-route-a:
     <<: *web-route
     environment:
@@ -228,6 +242,7 @@ networks:
     internal: true
 
 volumes:
+  render-socket:
   grafanadata:
   promdata:
   pgdata:

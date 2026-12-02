@@ -2,6 +2,7 @@
 
 import asyncio
 import ipaddress
+import re
 import secrets
 from datetime import UTC, datetime
 from html import unescape
@@ -54,7 +55,8 @@ class Page(BaseModel):
     url: str
     title: str
     text: str
-    text_source: Literal["body", "description"] = "body"
+    text_source: Literal["body", "description", "rendered"] = "body"
+    total_characters: int
 
 
 def route_settings() -> WebRouteSettings:
@@ -167,6 +169,31 @@ def normalized_hits(raw: list[Any], snippet_field: str) -> list[Hit]:
     return hits
 
 
+def matches_query(phrase: str, hits: list[Hit]) -> bool:
+    terms = set(re.findall(r"\w+", phrase.casefold())) - {
+        "a",
+        "an",
+        "the",
+        "of",
+        "for",
+        "and",
+        "in",
+        "to",
+        "how",
+        "what",
+        "is",
+        "find",
+        "online",
+    }
+    if not terms:
+        return bool(hits)
+    for hit in hits[:5]:
+        words = set(re.findall(r"\w+", f"{hit.title} {hit.url} {hit.snippet}".casefold()))
+        if len(terms & words) * 3 >= len(terms) * 2:
+            return True
+    return False
+
+
 @app.post("/search")
 async def search(body: PhraseInput, request: Request, config: Config) -> Found:
     info = network(request, config)
@@ -174,9 +201,18 @@ async def search(body: PhraseInput, request: Request, config: Config) -> Found:
     try:
         async with asyncio.timeout(20), outbound(config) as client:
             hits = await search_provider(client, body.phrase, key)
-            if not key and not hits:
-                info.provider = "Exa"
-                hits = normalized_hits(await search_exa(client, body.phrase), "content")
+            if not key and not matches_query(body.phrase, hits):
+                try:
+                    broader = normalized_hits(await search_exa(client, body.phrase), "content")
+                except (HTTPException, httpx.HTTPError) as exc:
+                    if not hits:
+                        if isinstance(exc, HTTPException):
+                            raise
+                        raise HTTPException(502, "This route could not reach Exa.") from exc
+                else:
+                    if broader or not hits:
+                        info.provider = "Exa"
+                        hits = broader
     except (OSError, httpx.HTTPError, ValueError) as exc:
         raise HTTPException(502, f"This route could not reach {info.provider}.") from exc
     return Found(network=info, hits=hits)
