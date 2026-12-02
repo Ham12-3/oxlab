@@ -169,6 +169,10 @@ select {
   justify-content: space-between;
   margin: 38px 0;
 }
+.heading > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .heading strong {
   font-size: 32px;
 }

@@ -2,8 +2,8 @@
 
 Relay is a learning project for building a proxy gateway and a web scraping API. The current
 stack provides account management, API keys, a local proxy pool, a Go proxy gateway, and a scraping
-API for the simulated bookstore. The project scope also allows the toscrape.com practice sites
-and sites the owner adds in later phases.
+API for the simulated bookstore. The supplied deployment accepts the local bookstore URL and
+uses two private Docker proxies for the gateway demo.
 CAPTCHA solving and personal data collection are outside the project scope.
 
 ## Status
@@ -18,7 +18,7 @@ CAPTCHA solving and personal data collection are outside the project scope.
 | 5 | Playwright rendering and markdown output | Done |
 | 6 | Parser registry and AI parser (Copilot) | Done |
 | 7 | Dashboard | Done |
-| 8 | MCP server, Prometheus and Grafana, load tests, architecture diagram | |
+| 8 | MCP server, Prometheus and Grafana, load tests, architecture diagram | Done |
 
 ## Quick start
 
@@ -184,6 +184,33 @@ Postgres keeps pending jobs and retry times across worker restarts.
 Set `render` to `true` in a scrape request to execute the bookstore’s inline script in offline Chromium and include its fourth book. Download successful results from `GET /v1/jobs/{id}/markdown` using the same API key.
 
 The default parser is `catalog`. To enable `copilot`, configure `ANTHROPIC_API_KEY` and `RELAY_COPILOT_MODEL` in `.env` and recreate the API and worker. Selecting `copilot` sends local catalog HTML to Anthropic's Messages API and uses provider credits. `GET /v1/parsers` reports availability.
+
+## Monitoring and integrations
+
+Open the [Grafana overview](http://localhost:3001/d/relay-overview) to see stored jobs by status and healthy proxy counts. [Prometheus](http://localhost:9090) samples both every five seconds. Both interfaces bind to loopback. Grafana provides anonymous viewer access. Set `RELAY_GRAFANA_PASSWORD` before first startup to choose its administrator password.
+
+The stdio MCP server exposes `scrape_books`, `get_job`, `list_jobs`, and `get_credits`. Configure your MCP client to launch `uv` with arguments `run --locked --directory <absolute integrations directory> python relay_mcp.py` and supply `RELAY_API_KEY` in its environment. The local API must be running on port 8000.
+
+From the repository root, run the read-only load test with `uv run --locked --project integrations --group load locust -f loadtest/locustfile.py --headless -u 4 -r 2 -t 15s`. It checks API health and also lists jobs when `RELAY_API_KEY` is present. Authenticated reads count against that key's rate limit.
+
+```mermaid
+flowchart LR
+  Dashboard --> API
+  MCP --> API
+  API --> Postgres
+  API --> Redis
+  Worker --> Postgres
+  Worker --> Redis
+  Worker --> Bookstore
+  Worker --> Chromium
+  Worker -->|Optional Copilot| Anthropic
+  ProxyClient --> Gateway --> LocalProxies --> Probe
+  Gateway --> Control --> Postgres
+  Control --> Redis
+  Checker --> LocalProxies
+  Checker --> Postgres
+  Grafana --> Prometheus --> Metrics --> Postgres
+```
 
 ## Development
 

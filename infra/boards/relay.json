@@ -1,0 +1,57 @@
+{
+  "uid": "relay-overview",
+  "title": "Relay overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Stored jobs",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "relay-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 16,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "relay_jobs",
+          "legendFormat": "{{state}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Healthy proxies",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "relay-prom"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 8,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "relay_healthy_proxies",
+          "legendFormat": "Healthy"
+        }
+      ]
+    }
+  ]
+}
