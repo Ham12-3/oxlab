@@ -238,7 +238,14 @@ export default function WebSearch() {
                 )}
               </div>
             )}
-            {network && <small>Search provider · {network.provider}</small>}
+            {network && (
+              <small>
+                Search provider ·{" "}
+                {network.provider === "Mwmbl"
+                  ? "Mwmbl, then Exa for empty results"
+                  : network.provider}
+              </small>
+            )}
           </form>
           {results && (
             <section className="web-results">
@@ -288,7 +295,11 @@ export default function WebSearch() {
                   </button>
                   {page?.selection === hit.selection && (
                     <section className="extraction" aria-live="polite">
-                      <h3>Extracted page text</h3>
+                      <h3>
+                        {page.text_source === "description"
+                          ? "Site-provided page description"
+                          : "Extracted page text"}
+                      </h3>
                       <a href={page.url} target="_blank" rel="noreferrer">
                         {page.title || page.url}
                       </a>

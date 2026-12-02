@@ -5,13 +5,14 @@ import ipaddress
 import secrets
 from datetime import UTC, datetime
 from html import unescape
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field, StringConstraints
 
 from relay.config import WebRouteSettings
+from relay.scraper.exa import search_exa
 from relay.scraper.web_page import public_url, scrape_page
 
 Route = Literal["a", "b"]
@@ -39,7 +40,7 @@ class RouteInfo(BaseModel):
     container_ip: str
     upstream: bool
     search_configured: bool = True
-    provider: Literal["Mwmbl", "Brave Search"]
+    provider: Literal["Mwmbl", "Brave Search", "Exa"]
 
 
 class Found(BaseModel):
@@ -53,6 +54,7 @@ class Page(BaseModel):
     url: str
     title: str
     text: str
+    text_source: Literal["body", "description"] = "body"
 
 
 def route_settings() -> WebRouteSettings:
@@ -134,7 +136,12 @@ async def search_provider(client: httpx.AsyncClient, phrase: str, key: str | Non
             raise ValueError
     except (ValueError, AttributeError) as exc:
         raise HTTPException(502, f"{provider} returned an unreadable search response.") from exc
+    return normalized_hits(raw, "description" if key else "content")
+
+
+def normalized_hits(raw: list[Any], snippet_field: str) -> list[Hit]:
     hits: list[Hit] = []
+    seen: set[str] = set()
     for item in raw:
         if len(hits) == 10:
             break
@@ -147,11 +154,14 @@ async def search_provider(client: httpx.AsyncClient, phrase: str, key: str | Non
             href = str(public_url(url))
         except HTTPException:
             continue
+        if href in seen:
+            continue
+        seen.add(href)
         hits.append(
             Hit(
                 url=href,
                 title=unescape(str(item.get("title") or href))[:300],
-                snippet=unescape(str(item.get("description" if key else "content") or ""))[:1200],
+                snippet=unescape(str(item.get(snippet_field) or ""))[:1200],
             )
         )
     return hits
@@ -162,8 +172,11 @@ async def search(body: PhraseInput, request: Request, config: Config) -> Found:
     info = network(request, config)
     key = config.brave_search_api_key.get_secret_value() if config.brave_search_api_key else None
     try:
-        async with asyncio.timeout(14), outbound(config) as client:
+        async with asyncio.timeout(20), outbound(config) as client:
             hits = await search_provider(client, body.phrase, key)
+            if not key and not hits:
+                info.provider = "Exa"
+                hits = normalized_hits(await search_exa(client, body.phrase), "content")
     except (OSError, httpx.HTTPError, ValueError) as exc:
         raise HTTPException(502, f"This route could not reach {info.provider}.") from exc
     return Found(network=info, hits=hits)

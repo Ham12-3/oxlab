@@ -1,5 +1,6 @@
 """Verify the search and extraction flow without calling external sites."""
 
+import json
 from typing import Any
 
 import httpx
@@ -157,3 +158,56 @@ async def test_key_free_search_and_internal_auth(monkeypatch: pytest.MonkeyPatch
         result = await client.post("/search", json={"phrase": "solar power"})
         assert result.status_code == 200
         assert result.json()["hits"][0]["snippet"] == "Convert sunlight"
+
+
+async def test_empty_search_then_description_only_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    config = WebRouteSettings(web_route="b", web_token=SecretStr("test-route-token-1234"))
+
+    def internet(req: httpx.Request) -> httpx.Response:
+        if req.url.host == "api.mwmbl.org":
+            return httpx.Response(200, json={"results": []})
+        if req.url.host == "mcp.exa.ai":
+            assert json.loads(req.content)["params"]["arguments"]["query"] == "example online"
+            text = (
+                "Title: A project\nURL: https://product.example/\nHighlights:\n"
+                "The search snippet.\n\nTitle: Another\nURL: https://other.example/\n"
+                "Highlights:\nOther snippet."
+            )
+            data = {"id": 1, "result": {"content": [{"type": "text", "text": text}]}}
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                text=f"event: message\ndata: {json.dumps(data)}\n\n",
+            )
+        assert req.headers["host"] == "product.example"
+        if req.url.path == "/robots.txt":
+            return httpx.Response(404)
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/html"},
+            text='<head><title>A project</title><meta name="description" '
+            'content="From the live site."></head><body><div></div></body>',
+        )
+
+    async def address(host: str) -> str:
+        assert host == "product.example"
+        return "1.1.1.1"
+
+    monkeypatch.setattr(web_page, "pinned_address", address)
+    monkeypatch.setattr(
+        web_route, "outbound", lambda _: httpx.AsyncClient(transport=httpx.MockTransport(internet))
+    )
+    monkeypatch.setitem(
+        web_route.app.dependency_overrides, web_route.route_settings, lambda: config
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=web_route.app),
+        base_url="http://route",
+        headers={"X-Route-Token": config.web_token.get_secret_value()},
+    ) as client:
+        result = (await client.post("/search", json={"phrase": "example online"})).json()
+        assert result["network"]["provider"] == "Exa"
+        assert len(result["hits"]) == 2 and result["hits"][0]["snippet"] == "The search snippet."
+        page = (await client.post("/scrape", json={"url": result["hits"][0]["url"]})).json()
+        assert page["text_source"] == "description"
+        assert page["text"] == "From the live site."

@@ -37,6 +37,10 @@ The local HTTP proxy gateway listens on `127.0.0.1:8081`.
 
 Mwmbl’s free anonymous service works without a search key. Its published allowance is 1,000 requests per month and one per second per public IP. [Provider details](https://developer.mwmbl.org/)
 
+When Mwmbl returns no eligible links, Relay looks up the same phrase using Exa’s free web search on the selected Docker route. The results identify their provider. [Exa search](https://exa.ai/mcp)
+
+Some sites load their text with JavaScript. When the fetched HTML contains only a page description, the dashboard labels it as such.
+
 To use Brave Search, set `RELAY_BRAVE_SEARCH_API_KEY` in `.env`. Run `docker compose up -d web-route-a web-route-b` after changing the provider key or proxies.
 
 Both routes run in separate Docker containers. The displayed address is the private container IP. Both normally use the host’s public internet connection. To use distinct public IPs, set `RELAY_WEB_PROXY_A` and `RELAY_WEB_PROXY_B` to SOCKS5 URLs for proxies you control with different public exit addresses. Each configured proxy handles both the search request and the selected page fetch.

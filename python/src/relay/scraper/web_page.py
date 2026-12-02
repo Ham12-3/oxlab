@@ -4,6 +4,7 @@ import asyncio
 import ipaddress
 import socket
 from html.parser import HTMLParser
+from typing import Literal, TypedDict
 
 import httpx
 from fastapi import HTTPException
@@ -55,10 +56,17 @@ class PageText(HTMLParser):
         self.in_title = False
         self.title: list[str] = []
         self.words: list[str] = []
+        self.descriptions: dict[str, str] = {}
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in {"script", "style", "noscript", "svg", "template", "head"}:
             self.hidden += 1
+        if tag == "meta":
+            fields = dict(attrs)
+            name = (fields.get("name") or fields.get("property") or "").lower()
+            value = " ".join((fields.get("content") or "").split())
+            if name in ("description", "og:description") and value:
+                self.descriptions.setdefault(name, value)
         if tag == "title":
             self.in_title = True
 
@@ -110,7 +118,14 @@ async def document(client: httpx.AsyncClient, url: httpx.URL, address: str, *, r
         return body.decode(response.encoding or "utf-8", errors="replace")
 
 
-async def scrape_page(client: httpx.AsyncClient, value: str) -> dict[str, str]:
+class ExtractedPage(TypedDict):
+    url: str
+    title: str
+    text: str
+    text_source: Literal["body", "description"]
+
+
+async def scrape_page(client: httpx.AsyncClient, value: str) -> ExtractedPage:
     url = public_url(value)
     address = await pinned_address(url.raw_host.decode("ascii"))
     rules = await document(client, url.copy_with(raw_path=b"/robots.txt"), address, robots=True)
@@ -127,6 +142,21 @@ async def scrape_page(client: httpx.AsyncClient, value: str) -> dict[str, str]:
         for marker in ("verify you are human", "just a moment...", "complete the captcha")
     ):
         raise HTTPException(403, "The website requested human verification.")
-    if not content:
-        raise HTTPException(422, "This page returned no readable text.")
-    return {"url": str(url), "title": title[:300], "text": content[:6000]}
+    if content:
+        return {
+            "url": str(url),
+            "title": title[:300],
+            "text": content[:6000],
+            "text_source": "body",
+        }
+    description = parser.descriptions.get("description") or parser.descriptions.get(
+        "og:description"
+    )
+    if description:
+        return {
+            "url": str(url),
+            "title": title[:300],
+            "text": description[:6000],
+            "text_source": "description",
+        }
+    raise HTTPException(422, "This page returned no readable text or page description.")
