@@ -1,8 +1,9 @@
 # Relay
 
 Relay is a learning project for building a proxy gateway and a web scraping API. The current
-stack provides account management, API keys, a local proxy pool, and a Go proxy gateway. The
-planned scraper will use the simulated target, the toscrape.com practice sites, and sites the owner adds.
+stack provides account management, API keys, a local proxy pool, a Go proxy gateway, and a scraping
+API for the simulated bookstore. The project scope also allows the toscrape.com practice sites
+and sites the owner adds in later phases.
 CAPTCHA solving and personal data collection are outside the project scope.
 
 ## Status
@@ -12,8 +13,8 @@ CAPTCHA solving and personal data collection are outside the project scope.
 | 1 | Repo layout, Docker Compose, Postgres, Redis, migrations, API key auth | Done |
 | 2 | Proxy pool manager, health checker, fake upstream proxies, seed data | Done |
 | 3 | Go gateway with username options, sticky sessions, byte metering | Done |
-| 4a | target-sim, scrape API, jobs, credit ledger | Next |
-| 4b | Workers, block detection, retries, robots.txt, politeness | |
+| 4a | target-sim, scrape API, jobs, credit ledger | Done |
+| 4b | Workers, block detection, retries, robots.txt, politeness | Next |
 | 5 | Playwright rendering and markdown output | |
 | 6 | Parser registry and AI parser (Copilot) | |
 | 7 | Dashboard | |
@@ -37,6 +38,7 @@ The local HTTP proxy gateway listens on `127.0.0.1:8081`.
 docker-compose.yml   all services
 python/              one uv project
   src/relay/         API, services, models, and local proxy pool
+  src/target_sim/    Local bookstore served as HTML
   migrations/        Alembic
   tests/
 gateway/             Go HTTP proxy gateway and tests
@@ -46,8 +48,8 @@ infra/               Prometheus and Grafana config (phase 8)
 
 ## API so far
 
-Account and key management endpoints use a signed, HTTP-only session cookie. `/v1/whoami` uses
-an API key and demonstrates how future scraper endpoints will authenticate.
+Account and key management endpoints use a signed, HTTP-only session cookie. Scrape, job, and
+usage endpoints use an API key.
 
 | Method | Path | Auth | What |
 |---|---|---|---|
@@ -61,8 +63,12 @@ an API key and demonstrates how future scraper endpoints will authenticate.
 | DELETE | `/v1/keys/{id}` | session | Revoke |
 | GET | `/v1/admin/accounts` | admin | List accounts |
 | POST | `/v1/admin/accounts` | admin | Create an account |
-| GET | `/v1/whoami` | API key | Check a key. The scrape endpoints will use the same auth |
+| GET | `/v1/whoami` | API key | Check a key |
 | GET | `/v1/proxy/usage` | API key | Read the authenticated key's proxy request count and response bytes |
+| POST | `/v1/scrape` | API key | Scrape the bookstore and save the finished job |
+| GET | `/v1/jobs` | API key | List the account's recent jobs, newest first |
+| GET | `/v1/jobs/{id}` | API key | Read a saved job from the account |
+| GET | `/v1/credits` | API key | Read the account's scrape credit balance |
 
 API keys look like `rk_<8-char prefix>_<43-char secret>`. Send one as
 `Authorization: Bearer <key>` or `X-API-Key: <key>`. Only a SHA-256 hash and the prefix are stored.
@@ -132,7 +138,33 @@ curl.exe -H "X-API-Key: $relayKey" http://localhost:8000/v1/proxy/usage
   requests above add 60 bytes. Gateway requests share the API key's existing rate limit.
 
 The gateway accepts HTTP GET for the single local probe URL. In this demo, the proxy names represent
-two containers inside Docker. The scrape API comes in phase 4a.
+two containers inside Docker.
+
+## Scrape the test bookstore
+
+`POST /v1/scrape` fetches the private Docker URL `http://target-sim:8080/books` directly. It reads the
+page's HTML and returns the book titles, prices, and currency as JSON. The request waits for the
+scrape to finish, and you can look up the result later using the job ID. Background jobs are planned
+for phase 4b.
+
+```powershell
+$relayKey = '<your Relay API key>'
+$relayHeaders = @{ 'X-API-Key' = $relayKey }
+$scrapeHeaders = @{ 'X-API-Key' = $relayKey; 'Idempotency-Key' = [guid]::NewGuid().ToString() }
+$body = @{ url = 'http://target-sim:8080/books' } | ConvertTo-Json
+$job = Invoke-RestMethod -Method Post -Uri http://localhost:8000/v1/scrape -Headers $scrapeHeaders -ContentType application/json -Body $body
+$job.books
+Invoke-RestMethod "http://localhost:8000/v1/jobs/$($job.id)" -Headers $relayHeaders
+Invoke-RestMethod http://localhost:8000/v1/credits -Headers $relayHeaders
+```
+
+Accounts start with 10 demo credits. A completed job with `status: succeeded` uses one credit.
+A job with `status: failed` is saved with an error code and costs zero credits. New submissions
+receive HTTP `402` when the account's credit balance reaches zero.
+
+Reusing `Idempotency-Key` within an account returns the original job and leaves the credit balance
+as it was. Use a new key to start a new job, including when retrying a saved failure. API keys
+belonging to the same account share its job history and credits.
 
 ## Development
 

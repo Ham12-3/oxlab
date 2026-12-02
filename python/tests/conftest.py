@@ -13,6 +13,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fakeredis import FakeAsyncRedis
+from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -103,9 +104,7 @@ def redis() -> FakeAsyncRedis:
 
 
 @pytest.fixture
-async def client(
-    db_session: AsyncSession, redis: FakeAsyncRedis, test_settings: Settings
-) -> AsyncIterator[AsyncClient]:
+def api_app(db_session: AsyncSession, redis: FakeAsyncRedis, test_settings: Settings) -> FastAPI:
     app = create_app()
 
     async def _session() -> AsyncIterator[AsyncSession]:
@@ -114,7 +113,12 @@ async def client(
     app.dependency_overrides[get_session] = _session
     app.dependency_overrides[get_redis] = lambda: redis
     app.dependency_overrides[get_settings] = lambda: test_settings
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+    return app
+
+
+@pytest.fixture
+async def client(api_app: FastAPI) -> AsyncIterator[AsyncClient]:
+    async with AsyncClient(transport=ASGITransport(app=api_app), base_url="http://test") as c:
         yield c
 
 

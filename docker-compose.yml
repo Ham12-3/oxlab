@@ -63,13 +63,26 @@ services:
       <<: *python-env
     ports:
       - "${API_HOST_PORT:-8000}:8000"
+    networks: [default, scrape-lab]
     depends_on:
       migrate:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
+      target-sim:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  target-sim:
+    build: ./python
+    command: ["uvicorn", "target_sim.main:app", "--host", "0.0.0.0", "--port", "8080"]
+    networks: [scrape-lab]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/books')"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -127,6 +140,8 @@ services:
 
 networks:
   proxy-lab:
+    internal: true
+  scrape-lab:
     internal: true
 
 volumes:

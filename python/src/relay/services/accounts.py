@@ -3,8 +3,9 @@
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from relay.models import Account
+from relay.models import Account, CreditEntry
 from relay.security.passwords import hash_password, verify_password
+from relay.services.credits import STARTING_CREDITS
 
 # Verified against when the email is unknown, so a miss takes as long as a wrong password.
 _DUMMY_HASH = hash_password("relay-dummy-password")
@@ -36,6 +37,7 @@ async def create_account(
     )
     session.add(account)
     await session.flush()
+    session.add(CreditEntry(account_id=account.id, amount=STARTING_CREDITS))
     return account
 
 
