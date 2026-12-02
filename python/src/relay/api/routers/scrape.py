@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Query, Response
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -14,12 +15,18 @@ from relay.models.scrape_job import JobStatus
 from relay.scraper.catalog import Book
 from relay.scraper.fetch import BOOKS_URL
 from relay.services.credits import SCRAPE_COST, credit_balances
-from relay.services.jobs import InactiveAccountError, InsufficientCreditsError, submit_job
+from relay.services.jobs import (
+    InactiveAccountError,
+    InsufficientCreditsError,
+    JobOptionsConflict,
+    submit_job,
+)
 
 router = APIRouter(prefix="/v1", tags=["scrape"])
 
 
 class ScrapeRequest(BaseModel):
+    render: bool = False
     url: str = Field(max_length=255, examples=[BOOKS_URL])
 
 
@@ -29,6 +36,7 @@ class JobResponse(BaseModel):
     status: JobStatus
     created_at: datetime
     attempts: int
+    render: bool
     books: list[Book] | None
     error: str | None
     credits_charged: int
@@ -41,6 +49,7 @@ class JobResponse(BaseModel):
             status=job.status,
             created_at=job.created_at,
             attempts=job.attempts,
+            render=job.render,
             books=job.books,
             error=job.error,
             credits_charged=SCRAPE_COST if job.status == "succeeded" else 0,
@@ -66,7 +75,9 @@ async def scrape(
         raise HTTPException(422, f"The supported scrape URL is {BOOKS_URL}")
 
     try:
-        job, created = await submit_job(session, key.account_id, idempotency_key)
+        job, created = await submit_job(session, key.account_id, idempotency_key, body.render)
+    except JobOptionsConflict:
+        raise HTTPException(409, "Idempotency key already used with different options") from None
     except InsufficientCreditsError:
         raise HTTPException(402, "Insufficient scrape credits") from None
     except InactiveAccountError:
@@ -98,6 +109,17 @@ async def get_job(job_id: uuid.UUID, key: ApiKeyDep, session: SessionDep) -> Job
     if job is None:
         raise HTTPException(404, "Job not found")
     return JobResponse.from_job(job)
+
+
+@router.get("/jobs/{job_id}/markdown", response_class=PlainTextResponse)
+async def job_markdown(job_id: uuid.UUID, key: ApiKeyDep, session: SessionDep) -> Response:
+    job = await get_job(job_id, key, session)
+    if job.books is None:
+        raise HTTPException(409, "Markdown is available for successful jobs")
+    lines = ["# Relay bookstore", ""]
+    for book in job.books:
+        lines.append(f"- {book['title']} — {book['price']} {book['currency']}")
+    return Response("\n".join(lines) + "\n", media_type="text/markdown")
 
 
 @router.get("/credits")

@@ -15,7 +15,7 @@ CAPTCHA solving and personal data collection are outside the project scope.
 | 3 | Go gateway with username options, sticky sessions, byte metering | Done |
 | 4a | target-sim, scrape API, jobs, credit ledger | Done |
 | 4b | Workers, block detection, retries, robots.txt, politeness | Done |
-| 5 | Playwright rendering and markdown output | Next |
+| 5 | Playwright rendering and markdown output | Done |
 | 6 | Parser registry and AI parser (Copilot) | |
 | 7 | Dashboard | |
 | 8 | MCP server, Prometheus and Grafana, load tests, architecture diagram | |
@@ -178,6 +178,8 @@ Disallowed URLs, access denials, rate-limit responses, and the simulator's CAPTC
 the job as `blocked`. Rate-limit responses also pause the queue for at least 30 seconds or longer
 if the server requests it. Temporary connection or server errors get up to three attempts.
 Postgres keeps pending jobs and retry times across worker restarts.
+
+Set `render` to `true` in a scrape request to execute the bookstore’s inline script in offline Chromium and include its fourth book. Download successful results from `GET /v1/jobs/{id}/markdown` using the same API key.
 
 ## Development
 

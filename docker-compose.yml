@@ -85,7 +85,9 @@ services:
       retries: 20
 
   scrape-worker:
-    build: ./python
+    build:
+      context: ./python
+      target: browser-worker
     command: ["python", "-m", "relay.scraper.worker"]
     restart: unless-stopped
     environment: *python-env

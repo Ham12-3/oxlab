@@ -6,7 +6,9 @@ from email.utils import parsedate_to_datetime
 from typing import Literal
 
 import httpx
+from playwright.async_api import Error as BrowserError
 
+from relay.scraper.browser import render_catalog
 from relay.scraper.catalog import Book, parse_catalog
 
 BOOKS_URL = "http://target-sim:8080/books"
@@ -17,6 +19,7 @@ TIMEOUT_S = 3.0
 ScrapeErrorCode = Literal[
     "target_unavailable",
     "invalid_catalog",
+    "render_failed",
     "robots_unavailable",
     "robots_denied",
     "rate_limited",
@@ -118,10 +121,15 @@ async def fetch_robots(client: httpx.AsyncClient) -> str:
     )
 
 
-async def fetch_books(client: httpx.AsyncClient) -> list[Book]:
+async def fetch_books(client: httpx.AsyncClient, render: bool = False) -> list[Book]:
     html = await _read_document(
         client, BOOKS_URL, "text/html", "target_unavailable", "invalid_catalog"
     )
+    if render and 'data-relay-challenge="captcha"' not in html:
+        try:
+            html = await render_catalog(html)
+        except (TimeoutError, BrowserError) as exc:
+            raise ScrapeError("render_failed") from exc
     if 'data-relay-challenge="captcha"' in html:
         raise ScrapeError("captcha", blocked=True)
 

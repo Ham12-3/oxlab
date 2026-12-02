@@ -68,7 +68,7 @@ async def work_once(session: AsyncSession, redis: Redis, client: httpx.AsyncClie
         if not policy.can_fetch(USER_AGENT, BOOKS_URL):
             raise ScrapeError("robots_denied", blocked=True)
         await _start_request(redis)
-        job.books = await fetch_books(client)
+        job.books = await fetch_books(client, job.render)
     except ScrapeError as exc:
         if exc.cooldown_seconds:
             cooldown_ms = max(MIN_REQUEST_INTERVAL_MS, ceil(exc.cooldown_seconds * 1000))

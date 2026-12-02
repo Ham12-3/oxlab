@@ -21,5 +21,11 @@
       <data class="price" value="15.95" data-currency="GBP">£15.95</data>
     </article>
   </main>
+  <script>
+    const extra = document.createElement('article');
+    extra.className = 'book';
+    extra.innerHTML = '<h2>After the Last Train</h2><data class="price" value="9.75" data-currency="GBP">£9.75</data>';
+    document.querySelector('main').append(extra);
+  </script>
 </body>
 </html>

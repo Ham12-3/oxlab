@@ -15,6 +15,10 @@ class InsufficientCreditsError(Exception):
     pass
 
 
+class JobOptionsConflict(Exception):
+    pass
+
+
 class InactiveAccountError(Exception):
     pass
 
@@ -23,6 +27,7 @@ async def submit_job(
     session: AsyncSession,
     account_id: uuid.UUID,
     idempotency_key: str | None,
+    render: bool = False,
 ) -> tuple[ScrapeJob, bool]:
     """Return the job and whether this call created it."""
     # The account lock serializes reservations and idempotency checks for its callers.
@@ -37,6 +42,8 @@ async def submit_job(
             )
         )
         if existing is not None:
+            if existing.render != render:
+                raise JobOptionsConflict
             await session.commit()
             return existing, False
 
@@ -49,6 +56,7 @@ async def submit_job(
         url=BOOKS_URL,
         idempotency_key=idempotency_key,
         status="queued",
+        render=render,
         available_at=utcnow(),
     )
     session.add(job)
