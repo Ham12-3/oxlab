@@ -17,6 +17,7 @@ from relay.scraper.web_page import public_url, scrape_page
 Route = Literal["a", "b"]
 Phrase = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 BRAVE_URL = "https://api.search.brave.com/res/v1/web/search"
+MWMBL_URL = "https://api.mwmbl.org/api/v2/search/"
 
 
 class PhraseInput(BaseModel):
@@ -37,7 +38,8 @@ class RouteInfo(BaseModel):
     route: Route
     container_ip: str
     upstream: bool
-    search_configured: bool
+    search_configured: bool = True
+    provider: Literal["Mwmbl", "Brave Search"]
 
 
 class Found(BaseModel):
@@ -75,7 +77,7 @@ def network(request: Request, config: Config) -> RouteInfo:
         route=config.web_route,
         container_ip=request.scope["server"][0],
         upstream=bool(config.web_proxy),
-        search_configured=bool(config.brave_search_api_key),
+        provider="Brave Search" if config.brave_search_api_key else "Mwmbl",
     )
 
 
@@ -107,28 +109,35 @@ async def public_ip(config: Config) -> dict[str, str]:
     return {"route": config.web_route, "ip": str(address)}
 
 
-async def search_provider(client: httpx.AsyncClient, phrase: str, key: str) -> list[Hit]:
-    response = await client.get(
-        BRAVE_URL,
-        params={"q": phrase, "count": 10, "text_decorations": "false"},
-        headers={"X-Subscription-Token": key, "Accept": "application/json"},
-    )
+async def search_provider(client: httpx.AsyncClient, phrase: str, key: str | None) -> list[Hit]:
+    provider = "Brave Search" if key else "Mwmbl"
+    if key:
+        response = await client.get(
+            BRAVE_URL,
+            params={"q": phrase, "count": 10, "text_decorations": "false"},
+            headers={"X-Subscription-Token": key, "Accept": "application/json"},
+        )
+    else:
+        response = await client.get(MWMBL_URL, params={"q": phrase})
     if response.status_code == 429:
-        raise HTTPException(429, "Brave Search has reached its request limit. Try again later.")
-    if response.status_code in (401, 403):
+        raise HTTPException(429, f"{provider} has reached its request limit. Try again later.")
+    if key and response.status_code in (401, 403):
         raise HTTPException(
             503, "Brave Search rejected the configured key. Check its subscription."
         )
     if response.status_code != 200:
-        raise HTTPException(502, f"Brave Search returned HTTP {response.status_code}.")
+        raise HTTPException(502, f"{provider} returned HTTP {response.status_code}.")
     try:
-        raw = response.json().get("web", {}).get("results", [])
+        payload = response.json()
+        raw = payload.get("web", {}).get("results", []) if key else payload.get("results")
         if not isinstance(raw, list):
             raise ValueError
     except (ValueError, AttributeError) as exc:
-        raise HTTPException(502, "Brave returned an unreadable search response.") from exc
-    hits = []
-    for item in raw[:10]:
+        raise HTTPException(502, f"{provider} returned an unreadable search response.") from exc
+    hits: list[Hit] = []
+    for item in raw:
+        if len(hits) == 10:
+            break
         if not isinstance(item, dict):
             continue
         url = item.get("url")
@@ -142,7 +151,7 @@ async def search_provider(client: httpx.AsyncClient, phrase: str, key: str) -> l
             Hit(
                 url=href,
                 title=unescape(str(item.get("title") or href))[:300],
-                snippet=unescape(str(item.get("description") or ""))[:1200],
+                snippet=unescape(str(item.get("description" if key else "content") or ""))[:1200],
             )
         )
     return hits
@@ -150,16 +159,14 @@ async def search_provider(client: httpx.AsyncClient, phrase: str, key: str) -> l
 
 @app.post("/search")
 async def search(body: PhraseInput, request: Request, config: Config) -> Found:
-    if not config.brave_search_api_key:
-        raise HTTPException(503, "Add a Brave Search API key to enable web search.")
+    info = network(request, config)
+    key = config.brave_search_api_key.get_secret_value() if config.brave_search_api_key else None
     try:
         async with asyncio.timeout(14), outbound(config) as client:
-            hits = await search_provider(
-                client, body.phrase, config.brave_search_api_key.get_secret_value()
-            )
+            hits = await search_provider(client, body.phrase, key)
     except (OSError, httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(502, "This route could not reach Brave Search.") from exc
-    return Found(network=network(request, config), hits=hits)
+        raise HTTPException(502, f"This route could not reach {info.provider}.") from exc
+    return Found(network=info, hits=hits)
 
 
 @app.post("/scrape")

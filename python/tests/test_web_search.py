@@ -123,7 +123,27 @@ async def test_robots_denial_stops_page_request(monkeypatch: pytest.MonkeyPatch)
             await web_page.scrape_page(client, "https://ocean.example/private")
 
 
-async def test_missing_key_and_internal_auth(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_key_free_search_and_internal_auth(monkeypatch: pytest.MonkeyPatch) -> None:
+    def internet(req: httpx.Request) -> httpx.Response:
+        assert str(req.url.copy_with(query=None)) == web_route.MWMBL_URL
+        assert dict(req.url.params) == {"q": "solar power"}
+        assert "X-Subscription-Token" not in req.headers
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "title": "Solar panels",
+                        "content": "Convert sunlight",
+                        "url": "https://energy.example/",
+                    }
+                ]
+            },
+        )
+
+    monkeypatch.setattr(
+        web_route, "outbound", lambda _: httpx.AsyncClient(transport=httpx.MockTransport(internet))
+    )
     config = WebRouteSettings(web_route="a", web_token=SecretStr("test-route-token-1234"))
     monkeypatch.setitem(
         web_route.app.dependency_overrides, web_route.route_settings, lambda: config
@@ -133,5 +153,7 @@ async def test_missing_key_and_internal_auth(monkeypatch: pytest.MonkeyPatch) ->
     ) as client:
         assert (await client.post("/status")).status_code == 403
         client.headers["X-Route-Token"] = config.web_token.get_secret_value()
-        assert not (await client.post("/status")).json()["search_configured"]
-        assert (await client.post("/search", json={"phrase": "solar power"})).status_code == 503
+        assert (await client.post("/status")).json()["provider"] == "Mwmbl"
+        result = await client.post("/search", json={"phrase": "solar power"})
+        assert result.status_code == 200
+        assert result.json()["hits"][0]["snippet"] == "Convert sunlight"

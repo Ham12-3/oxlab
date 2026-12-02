@@ -168,8 +168,8 @@ export default function WebSearch() {
             <div>
               <h1>Search the web.</h1>
               <p>
-                Enter a phrase to find links and snippets from Brave Search.
-                Choose a page to extract its text.
+                Enter a phrase to find web links and snippets. Choose a page to
+                extract its text.
               </p>
             </div>
           </section>
@@ -238,32 +238,26 @@ export default function WebSearch() {
                 )}
               </div>
             )}
-            {network?.search_configured === false && (
-              <aside className="setup">
-                <strong>Connect Brave Search</strong>
-                <p>
-                  Add your key as <b>RELAY_BRAVE_SEARCH_API_KEY</b> in the
-                  project’s <b>.env</b> file. Then run this command from the
-                  project folder.
-                </p>
-                <code>docker compose up -d web-route-a web-route-b</code>
-                <a
-                  href="https://api-dashboard.search.brave.com/"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Get a Brave Search key ↗
-                </a>
-              </aside>
-            )}
+            {network && <small>Search provider · {network.provider}</small>}
           </form>
           {results && (
             <section className="web-results">
               <h2>Results for “{results.phrase}”</h2>
+              <p>
+                Results from{" "}
+                {results.network.provider === "Mwmbl" ? (
+                  <a href="https://mwmbl.org/" target="_blank" rel="noreferrer">
+                    Mwmbl
+                  </a>
+                ) : (
+                  results.network.provider
+                )}
+              </p>
               <RouteLabel network={results.network} />
               {!results.hits.length && (
                 <p>
-                  Brave returned no eligible HTTPS links. Try another phrase.
+                  {results.network.provider} returned no eligible HTTPS links.
+                  Try another phrase.
                 </p>
               )}
               {results.hits.map((hit) => (
