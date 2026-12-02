@@ -48,7 +48,9 @@ Both routes run in separate Docker containers. The displayed address is the priv
 
 Web search uses your signed-in session. Each result selection belongs to your account and expires after 30 minutes. The page fetch reads public HTTPS HTML, checks robots.txt, and reports redirects, access refusals, oversized documents and unsupported content. It displays the extraction immediately. The [bookstore demo](http://localhost:3000/catalog) has its own API keys, credits and saved job history.
 
-Use **Check public IP** to see which address ipify observes for the selected route. [IP check service](https://www.ipify.org/)
+To alternate page reads, give each route a stable public IPv4 exit. For example, keep A on your host connection and put a SOCKS5 URL with a different fixed exit in `RELAY_WEB_PROXY_B` in the project’s private `.env`. An authenticated URL has the form `socks5://USERNAME:PASSWORD@HOST:PORT`. Percent-encode special characters in credentials. Apply the change with `docker compose up -d web-route-a web-route-b`.
+
+Select **Alternate A and B for page reads**, then **Check both public IPs**. Each search verifies both exits before contacting the search provider. Search uses your chosen Docker route. The first newly requested page of that search gets A, the next B, then A again. Concurrent requests share the same counter. Repeat reads of a selection and its page assets stay on its assigned route. The worker checks its public IPv4 again before fetching the page. Matching exits, a changed address or a failed check stop that operation. The displayed address is what ipify observed; stable, destination-independent proxy exits are needed for websites to see those same addresses. [IP check service](https://www.ipify.org/)
 
 ## Layout
 

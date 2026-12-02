@@ -31,6 +31,7 @@ function RouteLabel({ network }) {
       {network.upstream
         ? "Configured SOCKS5 proxy"
         : "Host internet connection"}
+      {network.observed_ip && " · IPv4 seen by ipify: " + network.observed_ip}
     </small>
   );
 }
@@ -45,6 +46,7 @@ export default function WebSearch() {
   const [results, setResults] = useState(null);
   const [page, setPage] = useState(null);
   const [autoRead, setAutoRead] = useState(true);
+  const [alternate, setAlternate] = useState(false);
   const [sources, setSources] = useState([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
@@ -89,8 +91,9 @@ export default function WebSearch() {
       const data = await request("web/search", {
         phrase: phrase.trim(),
         route,
+        alternate,
       });
-      setResults({ ...data, phrase: phrase.trim(), autoRead });
+      setResults({ ...data, phrase: phrase.trim(), autoRead, alternate });
       if (autoRead && data.hits.length) {
         setBusy("reading");
         await collectFindings(
@@ -240,6 +243,19 @@ export default function WebSearch() {
               />{" "}
               Read up to 3 relevant pages together
             </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={alternate}
+                disabled={!!busy}
+                onChange={(e) => {
+                  setAlternate(e.target.checked);
+                  setPublicIp(null);
+                }}
+              />
+              Alternate A and B for page reads (requires two different public
+              IPs)
+            </label>
             {network && (
               <div className="route-line">
                 <RouteLabel network={network} />
@@ -250,17 +266,32 @@ export default function WebSearch() {
                   onClick={() =>
                     act("ip", async () => {
                       setPublicIp(null);
-                      setPublicIp(
-                        await request("web/public-ip?route=" + route, {}),
-                      );
+                      if (alternate) {
+                        const [a, b] = await Promise.all(
+                          ["a", "b"].map((r) =>
+                            request("web/public-ip?ipv4=true&route=" + r, {}),
+                          ),
+                        );
+                        setPublicIp({ pair: true, a: a.ip, b: b.ip });
+                      } else {
+                        setPublicIp(
+                          await request("web/public-ip?route=" + route, {}),
+                        );
+                      }
                     })
                   }
                 >
-                  {busy === "ip" ? "Checking…" : "Check public IP"}
+                  {busy === "ip"
+                    ? "Checking…"
+                    : alternate
+                      ? "Check both public IPs"
+                      : "Check public IP"}
                 </button>
                 {publicIp && (
                   <small role="status">
-                    Public IP seen by ipify · {publicIp.ip}
+                    {publicIp.pair
+                      ? `A · ${publicIp.a} / B · ${publicIp.b} — ${publicIp.a === publicIp.b ? "shared public IP" : "distinct public IPs"}`
+                      : "Public IP seen by ipify · " + publicIp.ip}
                   </small>
                 )}
               </div>
@@ -288,6 +319,9 @@ export default function WebSearch() {
                 )}
               </p>
               <RouteLabel network={results.network} />
+              {results.alternate && (
+                <p>Page reads alternate between verified routes A and B.</p>
+              )}
               {!results.hits.length && (
                 <p>
                   {results.network.provider} returned no eligible HTTPS links.

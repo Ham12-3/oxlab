@@ -213,9 +213,13 @@ def check_challenge(title: str, content: str) -> None:
         raise HTTPException(403, "The website requested human verification.")
 
 
-async def scrape_page(client: httpx.AsyncClient, value: str) -> ExtractedPage:
+async def scrape_page(
+    client: httpx.AsyncClient, value: str, *, ipv4_only: bool = False
+) -> ExtractedPage:
     url = public_url(value)
     address = await pinned_address(url.raw_host.decode("ascii"))
+    if ipv4_only and ipaddress.ip_address(address).version != 4:
+        raise HTTPException(422, "This page has no IPv4 destination for the verified route.")
     rules = await document(client, url.copy_with(raw_path=b"/robots.txt"), address, robots=True)
     policy = Protego.parse(rules)
     if not policy.can_fetch(str(url), USER_AGENT):

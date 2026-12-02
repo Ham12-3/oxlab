@@ -20,6 +20,13 @@ export default function Findings({ sources, reading }) {
               <a href={page.url} target="_blank" rel="noreferrer">
                 {new URL(page.url).hostname}
               </a>
+              {page.network?.observed_ip && (
+                <small>
+                  {" "}
+                  · Route {page.network.route.toUpperCase()} · IPv4 seen by
+                  ipify {page.network.observed_ip}
+                </small>
+              )}
               {page.text_source === "description" && (
                 <small> · Site-provided description</small>
               )}

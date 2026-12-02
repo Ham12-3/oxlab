@@ -27,6 +27,7 @@ class PhraseInput(BaseModel):
 
 
 class PageInput(BaseModel):
+    expected_ip: str | None = None
     url: str = Field(max_length=8192)
 
 
@@ -41,6 +42,7 @@ class RouteInfo(BaseModel):
     container_ip: str
     upstream: bool
     search_configured: bool = True
+    observed_ip: str | None = None
     provider: Literal["Mwmbl", "Brave Search", "Exa"]
 
 
@@ -97,20 +99,33 @@ async def status(request: Request, config: Config) -> RouteInfo:
     return network(request, config)
 
 
-@app.post("/public-ip")
-async def public_ip(config: Config) -> dict[str, str]:
+async def observed_ip(client: httpx.AsyncClient, *, ipv4: bool) -> str:
     try:
-        async with asyncio.timeout(12), outbound(config) as client:
-            response = await client.get("https://api64.ipify.org")
+        async with asyncio.timeout(12):
+            response = await client.get(
+                "https://api.ipify.org" if ipv4 else "https://api64.ipify.org"
+            )
             response.raise_for_status()
             address = ipaddress.ip_address(response.text.strip())
-            if not address.is_global or address.is_multicast:
+            if not address.is_global or address.is_multicast or (ipv4 and address.version != 4):
                 raise ValueError
     except (OSError, httpx.HTTPError, ValueError) as exc:
         raise HTTPException(
             502, "The public IP check could not reach ipify on this route."
         ) from exc
-    return {"route": config.web_route, "ip": str(address)}
+    return str(address)
+
+
+@app.post("/public-ip")
+async def public_ip(config: Config) -> dict[str, str]:
+    async with outbound(config) as client:
+        return {"route": config.web_route, "ip": await observed_ip(client, ipv4=False)}
+
+
+@app.post("/public-ipv4")
+async def public_ipv4(config: Config) -> dict[str, str]:
+    async with outbound(config) as client:
+        return {"route": config.web_route, "ip": await observed_ip(client, ipv4=True)}
 
 
 async def search_provider(client: httpx.AsyncClient, phrase: str, key: str | None) -> list[Hit]:
@@ -222,7 +237,15 @@ async def search(body: PhraseInput, request: Request, config: Config) -> Found:
 async def scrape(body: PageInput, request: Request, config: Config) -> Page:
     try:
         async with asyncio.timeout(20), outbound(config) as client:
-            page = await scrape_page(client, body.url)
+            info = network(request, config)
+            if body.expected_ip:
+                info.observed_ip = await observed_ip(client, ipv4=True)
+                if info.observed_ip != body.expected_ip:
+                    raise HTTPException(
+                        409,
+                        "This route's public IP changed. Start a new search to verify both exits.",
+                    )
+            page = await scrape_page(client, body.url, ipv4_only=body.expected_ip is not None)
     except (OSError, httpx.HTTPError, ValueError, LookupError) as exc:
         raise HTTPException(502, "This route could not read the website.") from exc
-    return Page(network=network(request, config), fetched_at=datetime.now(UTC), **page)
+    return Page(network=info, fetched_at=datetime.now(UTC), **page)
