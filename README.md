@@ -17,7 +17,7 @@ CAPTCHA solving and personal data collection are outside the project scope.
 | 4b | Workers, block detection, retries, robots.txt, politeness | Done |
 | 5 | Playwright rendering and markdown output | Done |
 | 6 | Parser registry and AI parser (Copilot) | Done |
-| 7 | Dashboard | |
+| 7 | Dashboard | Done |
 | 8 | MCP server, Prometheus and Grafana, load tests, architecture diagram | |
 
 ## Quick start
@@ -31,6 +31,8 @@ On start, the `migrate` service runs the Alembic migrations, registers the two l
 and creates the admin account from `RELAY_ADMIN_EMAIL` / `RELAY_ADMIN_PASSWORD` if it doesn't exist.
 The API is on http://localhost:8000 and its interactive docs are at http://localhost:8000/docs.
 The local HTTP proxy gateway listens on `127.0.0.1:8081`.
+
+Open the [dashboard](http://localhost:3000) and sign in with your Relay account. Connect an existing API key or create one in the workspace. The dashboard keeps its active key in memory for the current page session.
 
 ## Layout
 
