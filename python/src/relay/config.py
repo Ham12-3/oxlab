@@ -23,6 +23,8 @@ class Settings(BaseSettings):
 
     admin_email: str | None = None
     admin_password: SecretStr | None = None
+    proxy_check_interval_s: float = Field(default=10, gt=0)
+    proxy_check_timeout_s: float = Field(default=3, gt=0)
 
 
 @lru_cache

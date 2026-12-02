@@ -1,4 +1,4 @@
-"""Command line tools: `relay create-admin` and `relay bootstrap`."""
+"""Command line tools for account setup and the proxy pool."""
 
 import asyncio
 
@@ -6,9 +6,11 @@ import typer
 
 from relay.config import get_settings
 from relay.db import get_engine, get_sessionmaker
+from relay.pool.cli import app as proxies_app
 from relay.services.accounts import create_account, get_by_email
 
 app = typer.Typer(no_args_is_help=True)
+app.add_typer(proxies_app, name="proxies")
 
 
 async def _ensure_admin(email: str, password: str) -> bool:

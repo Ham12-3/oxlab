@@ -1,16 +1,17 @@
 # Relay
 
-A learning clone of Oxylabs: a proxy gateway with IP rotation, and a web scraping API on top.
-Portfolio project. It only scrapes its own simulated target, the toscrape.com practice sites, and
-sites the owner adds. It never solves CAPTCHAs and never collects personal data.
+Relay is a learning project for building a proxy gateway and a web scraping API. The current
+stack provides account management, API keys, and a local proxy pool demo. The planned scraper
+will use the simulated target, the toscrape.com practice sites, and sites the owner adds.
+CAPTCHA solving and personal data collection are outside the project scope.
 
 ## Status
 
 | Phase | What | State |
 |---|---|---|
 | 1 | Repo layout, Docker Compose, Postgres, Redis, migrations, API key auth | Done |
-| 2 | Proxy pool manager, health checker, fake upstream proxies, seed data | Next |
-| 3 | Go gateway with username options, sticky sessions, byte metering | |
+| 2 | Proxy pool manager, health checker, fake upstream proxies, seed data | Done |
+| 3 | Go gateway with username options, sticky sessions, byte metering | Next |
 | 4a | target-sim, scrape API, jobs, credit ledger | |
 | 4b | Workers, block detection, retries, robots.txt, politeness | |
 | 5 | Playwright rendering and markdown output | |
@@ -25,8 +26,9 @@ cp .env.example .env        # then change the passwords and RELAY_SECRET_KEY
 docker compose up --build
 ```
 
-On start, the `migrate` service runs the Alembic migrations and creates the admin account from
-`RELAY_ADMIN_EMAIL` / `RELAY_ADMIN_PASSWORD` if it doesn't exist. The API is on
+On start, the `migrate` service runs the Alembic migrations, registers the two local proxy fixtures,
+and creates the admin account from `RELAY_ADMIN_EMAIL` / `RELAY_ADMIN_PASSWORD` if it doesn't exist.
+The API is on
 http://localhost:8000 and its interactive docs are at http://localhost:8000/docs.
 
 ## Layout
@@ -34,22 +36,23 @@ http://localhost:8000 and its interactive docs are at http://localhost:8000/docs
 ```
 docker-compose.yml   all services
 python/              one uv project
-  src/relay/         API, services, models (later: pool manager, workers, parsers, MCP)
+  src/relay/         API, services, models, and local proxy pool
   migrations/        Alembic
   tests/
 gateway/             Go proxy gateway (phase 3)
 dashboard/           Next.js dashboard (phase 7)
-infra/               tinyproxy, Prometheus, Grafana config (phases 2 and 8)
+infra/               Prometheus and Grafana config (phase 8)
 ```
 
 ## API so far
 
-Dashboard endpoints use a signed, HTTP-only session cookie. Scraper endpoints use an API key.
+Account and key management endpoints use a signed, HTTP-only session cookie. `/v1/whoami` uses
+an API key and demonstrates how future scraper endpoints will authenticate.
 
 | Method | Path | Auth | What |
 |---|---|---|---|
 | GET | `/healthz` | none | Liveness |
-| POST | `/v1/auth/login` | none | Log in, sets the `relay_session` cookie. 10 attempts/min per IP and email |
+| POST | `/v1/auth/login` | none | Log in, sets the `relay_session` cookie. 10 attempts/min per IP and email pair |
 | POST | `/v1/auth/logout` | none | Clears the cookie |
 | GET | `/v1/auth/me` | session | Current account |
 | GET | `/v1/keys` | session | List your API keys (prefix only) |
@@ -74,6 +77,36 @@ curl -c jar -X POST localhost:8000/v1/auth/login -H 'content-type: application/j
 curl -b jar -X POST localhost:8000/v1/keys -H 'content-type: application/json' -d '{"name":"dev"}'
 curl localhost:8000/v1/whoami -H "Authorization: Bearer rk_..."
 ```
+
+## Try the local proxy pool
+
+The checker sends an HTTP request through each mock proxy to the same local test service. It
+records each result in Postgres. A selection uses the least recently selected healthy proxy with
+a recent check. The two proxies have their own service names on a private Docker network. That
+lets you see endpoint rotation inside Docker while using only local connections.
+
+```bash
+docker compose exec proxy-checker relay proxies check
+docker compose exec proxy-checker relay proxies list
+docker compose exec proxy-checker relay proxies next
+docker compose exec proxy-checker relay proxies next
+```
+
+With both proxies healthy, the two selections should return different names. To see what happens
+when one proxy goes down, run the following from the repository root.
+
+```bash
+docker compose stop proxy-a
+docker compose exec proxy-checker relay proxies check
+docker compose exec proxy-checker relay proxies list
+docker compose exec proxy-checker relay proxies next
+docker compose start proxy-a
+docker compose exec proxy-checker relay proxies check
+```
+
+The manual check updates health immediately. The background checker also runs on its own about
+every ten seconds by default. The `next` command records a selection and prints the proxy name.
+The gateway and scrape API arrive in later phases.
 
 ## Development
 

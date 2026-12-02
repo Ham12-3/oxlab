@@ -6,6 +6,14 @@ x-python-env: &python-env
   RELAY_SECRET_KEY: ${RELAY_SECRET_KEY:?copy .env.example to .env}
   RELAY_SESSION_COOKIE_SECURE: ${RELAY_SESSION_COOKIE_SECURE:-false}
   RELAY_DEFAULT_RATE_LIMIT_PER_MINUTE: ${RELAY_DEFAULT_RATE_LIMIT_PER_MINUTE:-60}
+  RELAY_PROXY_CHECK_INTERVAL_S: ${RELAY_PROXY_CHECK_INTERVAL_S:-10}
+  RELAY_PROXY_CHECK_TIMEOUT_S: ${RELAY_PROXY_CHECK_TIMEOUT_S:-3}
+
+x-proxy-fixture: &proxy-fixture
+  image: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+  volumes:
+    - ./python/src/relay/pool/fixtures.py:/fixtures.py:ro
+  networks: [proxy-lab]
 
 services:
   postgres:
@@ -39,7 +47,7 @@ services:
 
   migrate:
     build: ./python
-    command: ["sh", "-c", "alembic upgrade head && relay bootstrap"]
+    command: ["sh", "-c", "alembic upgrade head && relay bootstrap && relay proxies seed"]
     environment:
       <<: *python-env
       RELAY_ADMIN_EMAIL: ${RELAY_ADMIN_EMAIL:-}
@@ -65,6 +73,38 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+
+  proxy-test-target:
+    <<: *proxy-fixture
+    command: ["python", "/fixtures.py", "proxy-test-target"]
+
+  proxy-a:
+    <<: *proxy-fixture
+    command: ["python", "/fixtures.py", "proxy-a"]
+
+  proxy-b:
+    <<: *proxy-fixture
+    command: ["python", "/fixtures.py", "proxy-b"]
+
+  proxy-checker:
+    build: ./python
+    command: ["relay", "proxies", "check", "--watch"]
+    restart: unless-stopped
+    environment: *python-env
+    networks: [default, proxy-lab]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      proxy-test-target:
+        condition: service_started
+      proxy-a:
+        condition: service_started
+      proxy-b:
+        condition: service_started
+
+networks:
+  proxy-lab:
+    internal: true
 
 volumes:
   pgdata:
