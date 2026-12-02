@@ -61,6 +61,7 @@ services:
     command: ["uvicorn", "relay.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       <<: *python-env
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     ports:
       - "${API_HOST_PORT:-8000}:8000"
     depends_on:
@@ -90,7 +91,10 @@ services:
       target: browser-worker
     command: ["python", "-m", "relay.scraper.worker"]
     restart: unless-stopped
-    environment: *python-env
+    environment:
+      <<: *python-env
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      RELAY_COPILOT_MODEL: ${RELAY_COPILOT_MODEL:-claude-sonnet-5-5}
     networks: [default, scrape-lab]
     depends_on:
       migrate:

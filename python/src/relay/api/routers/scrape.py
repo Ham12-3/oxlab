@@ -9,11 +9,12 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from relay.api.deps import ApiKeyDep, SessionDep
+from relay.api.deps import ApiKeyDep, SessionDep, SettingsDep
 from relay.models import ScrapeJob
 from relay.models.scrape_job import JobStatus
 from relay.scraper.catalog import Book
 from relay.scraper.fetch import BOOKS_URL
+from relay.scraper.parsers import PARSERS, ParserName
 from relay.services.credits import SCRAPE_COST, credit_balances
 from relay.services.jobs import (
     InactiveAccountError,
@@ -27,6 +28,7 @@ router = APIRouter(prefix="/v1", tags=["scrape"])
 
 class ScrapeRequest(BaseModel):
     render: bool = False
+    parser: ParserName = "catalog"
     url: str = Field(max_length=255, examples=[BOOKS_URL])
 
 
@@ -36,6 +38,7 @@ class JobResponse(BaseModel):
     status: JobStatus
     created_at: datetime
     attempts: int
+    parser: str
     render: bool
     books: list[Book] | None
     error: str | None
@@ -49,6 +52,7 @@ class JobResponse(BaseModel):
             status=job.status,
             created_at=job.created_at,
             attempts=job.attempts,
+            parser=job.parser,
             render=job.render,
             books=job.books,
             error=job.error,
@@ -67,6 +71,7 @@ class CreditBalanceResponse(BaseModel):
 async def scrape(
     body: ScrapeRequest,
     response: Response,
+    settings: SettingsDep,
     key: ApiKeyDep,
     session: SessionDep,
     idempotency_key: Annotated[str | None, Header(min_length=1, max_length=128)] = None,
@@ -75,7 +80,11 @@ async def scrape(
         raise HTTPException(422, f"The supported scrape URL is {BOOKS_URL}")
 
     try:
-        job, created = await submit_job(session, key.account_id, idempotency_key, body.render)
+        if body.parser == "copilot" and not settings.anthropic_api_key:
+            raise HTTPException(503, "Copilot requires an Anthropic API key")
+        job, created = await submit_job(
+            session, key.account_id, idempotency_key, body.render, body.parser
+        )
     except JobOptionsConflict:
         raise HTTPException(409, "Idempotency key already used with different options") from None
     except InsufficientCreditsError:
@@ -87,6 +96,11 @@ async def scrape(
         response.status_code = 200
     response.headers["Location"] = f"/v1/jobs/{job.id}"
     return JobResponse.from_job(job)
+
+
+@router.get("/parsers")
+async def list_parsers(key: ApiKeyDep, settings: SettingsDep) -> dict[str, bool]:
+    return {name: name != "copilot" or bool(settings.anthropic_api_key) for name in PARSERS}
 
 
 @router.get("/jobs")

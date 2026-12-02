@@ -41,6 +41,7 @@ class ScrapeJob(UUIDPk, CreatedAt, Base):
     idempotency_key: Mapped[str | None] = mapped_column(String(128))
     status: Mapped[JobStatus] = mapped_column(String(16))
     render: Mapped[bool] = mapped_column(server_default=text("false"))
+    parser: Mapped[str] = mapped_column(String(16), server_default="catalog")
     attempts: Mapped[int] = mapped_column(server_default="0")
     available_at: Mapped[datetime | None]
     books: Mapped[list[Book] | None] = mapped_column(JSONB(none_as_null=True))

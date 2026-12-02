@@ -28,6 +28,7 @@ async def submit_job(
     account_id: uuid.UUID,
     idempotency_key: str | None,
     render: bool = False,
+    parser: str = "catalog",
 ) -> tuple[ScrapeJob, bool]:
     """Return the job and whether this call created it."""
     # The account lock serializes reservations and idempotency checks for its callers.
@@ -42,7 +43,7 @@ async def submit_job(
             )
         )
         if existing is not None:
-            if existing.render != render:
+            if existing.render != render or existing.parser != parser:
                 raise JobOptionsConflict
             await session.commit()
             return existing, False
@@ -57,6 +58,7 @@ async def submit_job(
         idempotency_key=idempotency_key,
         status="queued",
         render=render,
+        parser=parser,
         available_at=utcnow(),
     )
     session.add(job)

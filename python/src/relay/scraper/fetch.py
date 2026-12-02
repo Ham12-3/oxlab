@@ -9,7 +9,8 @@ import httpx
 from playwright.async_api import Error as BrowserError
 
 from relay.scraper.browser import render_catalog
-from relay.scraper.catalog import Book, parse_catalog
+from relay.scraper.catalog import Book
+from relay.scraper.parsers import PARSERS
 
 BOOKS_URL = "http://target-sim:8080/books"
 ROBOTS_URL = "http://target-sim:8080/robots.txt"
@@ -20,6 +21,7 @@ ScrapeErrorCode = Literal[
     "target_unavailable",
     "invalid_catalog",
     "render_failed",
+    "parser_failed",
     "robots_unavailable",
     "robots_denied",
     "rate_limited",
@@ -121,7 +123,9 @@ async def fetch_robots(client: httpx.AsyncClient) -> str:
     )
 
 
-async def fetch_books(client: httpx.AsyncClient, render: bool = False) -> list[Book]:
+async def fetch_books(
+    client: httpx.AsyncClient, render: bool = False, parser: str = "catalog"
+) -> list[Book]:
     html = await _read_document(
         client, BOOKS_URL, "text/html", "target_unavailable", "invalid_catalog"
     )
@@ -134,6 +138,8 @@ async def fetch_books(client: httpx.AsyncClient, render: bool = False) -> list[B
         raise ScrapeError("captcha", blocked=True)
 
     try:
-        return parse_catalog(html)
+        return await PARSERS[parser](html)
+    except httpx.HTTPError as exc:
+        raise ScrapeError("parser_failed") from exc
     except ValueError as exc:
         raise ScrapeError("invalid_catalog") from exc

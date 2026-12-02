@@ -16,7 +16,7 @@ CAPTCHA solving and personal data collection are outside the project scope.
 | 4a | target-sim, scrape API, jobs, credit ledger | Done |
 | 4b | Workers, block detection, retries, robots.txt, politeness | Done |
 | 5 | Playwright rendering and markdown output | Done |
-| 6 | Parser registry and AI parser (Copilot) | |
+| 6 | Parser registry and AI parser (Copilot) | Done |
 | 7 | Dashboard | |
 | 8 | MCP server, Prometheus and Grafana, load tests, architecture diagram | |
 
@@ -180,6 +180,8 @@ if the server requests it. Temporary connection or server errors get up to three
 Postgres keeps pending jobs and retry times across worker restarts.
 
 Set `render` to `true` in a scrape request to execute the bookstore’s inline script in offline Chromium and include its fourth book. Download successful results from `GET /v1/jobs/{id}/markdown` using the same API key.
+
+The default parser is `catalog`. To enable `copilot`, configure `ANTHROPIC_API_KEY` and `RELAY_COPILOT_MODEL` in `.env` and recreate the API and worker. Selecting `copilot` sends local catalog HTML to Anthropic's Messages API and uses provider credits. `GET /v1/parsers` reports availability.
 
 ## Development
 

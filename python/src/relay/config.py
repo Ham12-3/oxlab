@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     proxy_check_interval_s: float = Field(default=10, gt=0)
     proxy_check_timeout_s: float = Field(default=3, gt=0)
     gateway_token: SecretStr | None = None
+    anthropic_api_key: SecretStr | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
+    copilot_model: str = "claude-sonnet-5-5"
 
     @property
     def proxy_health_max_age(self) -> timedelta:
