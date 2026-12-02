@@ -33,7 +33,8 @@ The local HTTP proxy gateway listens on `127.0.0.1:8081`.
 ## Search the wider web
 
 1. Open the [dashboard](http://localhost:3000), sign in, enter a phrase, choose route A or B, and press **Search web**.
-2. Select **Scrape this page** under a result. Relay fetches the selected page on the same route and displays up to 30,000 characters, the available character count, source and fetch time.
+2. **Read up to 3 relevant pages together** is on by default. Relay selects matching results from distinct hosts, reads two at a time on the selected route, and tries up to five sources to find three readable pages. **Combined findings** shows an excerpt from each fetched page and lists any failures.
+3. Select **View full extract** for text already retrieved, or **Scrape this page** for another result. Clear the checkbox before searching if you only want links and snippets.
 
 Mwmbl’s free anonymous service works without a search key. Its published allowance is 1,000 requests per month and one per second per public IP. [Provider details](https://developer.mwmbl.org/)
 

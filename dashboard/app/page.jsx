@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
+import { collectFindings } from "./findings.mjs";
+import Findings from "./Findings";
 
 async function request(path, body) {
   const response = await fetch("/v1/" + path, {
@@ -42,6 +44,8 @@ export default function WebSearch() {
   const [publicIp, setPublicIp] = useState(null);
   const [results, setResults] = useState(null);
   const [page, setPage] = useState(null);
+  const [autoRead, setAutoRead] = useState(true);
+  const [sources, setSources] = useState([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   useEffect(() => {
@@ -80,12 +84,22 @@ export default function WebSearch() {
     event.preventDefault();
     setPage(null);
     setResults(null);
+    setSources([]);
     await act("search", async () => {
       const data = await request("web/search", {
         phrase: phrase.trim(),
         route,
       });
-      setResults({ ...data, phrase: phrase.trim() });
+      setResults({ ...data, phrase: phrase.trim(), autoRead });
+      if (autoRead && data.hits.length) {
+        setBusy("reading");
+        await collectFindings(
+          phrase,
+          data.hits,
+          (hit) => request("web/scrape", { selection: hit.selection }),
+          setSources,
+        );
+      }
     });
   }
   return (
@@ -105,6 +119,7 @@ export default function WebSearch() {
               act("logout", async () => {
                 await request("auth/logout", {});
                 setAccount(null);
+                setSources([]);
                 setResults(null);
                 setNetwork(null);
                 setPage(null);
@@ -125,8 +140,7 @@ export default function WebSearch() {
           <div className="poster">
             <h1>Search the web.</h1>
             <p>
-              Find a page by keyword, then read its text through a Docker route
-              you choose.
+              Search by keyword and read findings from several pages together.
             </p>
           </div>
           <form
@@ -168,8 +182,8 @@ export default function WebSearch() {
             <div>
               <h1>Search the web.</h1>
               <p>
-                Enter a phrase to find web links and snippets. Choose a page to
-                extract its text.
+                Search for a phrase to see what relevant pages say, with a link
+                to each source.
               </p>
             </div>
           </section>
@@ -210,9 +224,22 @@ export default function WebSearch() {
                   network?.search_configured === false
                 }
               >
-                {busy === "search" ? "Searching…" : "Search web"}
+                {busy === "search"
+                  ? "Searching…"
+                  : busy === "reading"
+                    ? "Reading pages…"
+                    : "Search web"}
               </button>
             </div>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={autoRead}
+                disabled={!!busy}
+                onChange={(e) => setAutoRead(e.target.checked)}
+              />{" "}
+              Read up to 3 relevant pages together
+            </label>
             {network && (
               <div className="route-line">
                 <RouteLabel network={network} />
@@ -267,6 +294,9 @@ export default function WebSearch() {
                   Try another phrase.
                 </p>
               )}
+              {results.autoRead && results.hits.length > 0 && (
+                <Findings sources={sources} reading={busy === "reading"} />
+              )}
               {results.hits.map((hit) => (
                 <article key={hit.selection}>
                   <small>{new URL(hit.url).hostname}</small>
@@ -282,16 +312,27 @@ export default function WebSearch() {
                     onClick={() =>
                       act(hit.selection, async () => {
                         setPage(null);
-                        const data = await request("web/scrape", {
-                          selection: hit.selection,
-                        });
+                        const saved = sources.find(
+                          (source) => source.hit.selection === hit.selection,
+                        )?.page;
+                        const data =
+                          saved ||
+                          (await request("web/scrape", {
+                            selection: hit.selection,
+                          }));
                         setPage({ ...data, selection: hit.selection });
                       })
                     }
                   >
                     {busy === hit.selection
                       ? "Reading page…"
-                      : "Scrape this page"}
+                      : sources.some(
+                            (source) =>
+                              source.hit.selection === hit.selection &&
+                              source.page,
+                          )
+                        ? "View full extract"
+                        : "Scrape this page"}
                   </button>
                   {page?.selection === hit.selection && (
                     <section className="extraction" aria-live="polite">

@@ -212,6 +212,23 @@ select {
 .web-results {
   margin-top: 36px;
 }
+.findings {
+  background: white;
+  border: 1px solid #c8d4dc;
+  border-radius: 10px;
+  padding: 22px;
+  margin-top: 16px;
+  overflow-wrap: anywhere;
+}
+.findings ul {
+  padding-left: 1.3rem;
+}
+.findings li p {
+  margin-top: 4px;
+}
+.findings summary {
+  cursor: pointer;
+}
 .web-results h2 {
   margin-bottom: 6px;
 }
