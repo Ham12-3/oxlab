@@ -14,8 +14,8 @@ CAPTCHA solving and personal data collection are outside the project scope.
 | 2 | Proxy pool manager, health checker, fake upstream proxies, seed data | Done |
 | 3 | Go gateway with username options, sticky sessions, byte metering | Done |
 | 4a | target-sim, scrape API, jobs, credit ledger | Done |
-| 4b | Workers, block detection, retries, robots.txt, politeness | Next |
-| 5 | Playwright rendering and markdown output | |
+| 4b | Workers, block detection, retries, robots.txt, politeness | Done |
+| 5 | Playwright rendering and markdown output | Next |
 | 6 | Parser registry and AI parser (Copilot) | |
 | 7 | Dashboard | |
 | 8 | MCP server, Prometheus and Grafana, load tests, architecture diagram | |
@@ -59,16 +59,16 @@ usage endpoints use an API key.
 | GET | `/v1/auth/me` | session | Current account |
 | GET | `/v1/keys` | session | List your API keys (prefix only) |
 | POST | `/v1/keys` | session | Create a key. The full key is returned once |
-| PATCH | `/v1/keys/{id}` | session | Rename, change rate limit, toggle robots.txt |
+| PATCH | `/v1/keys/{id}` | session | Rename, change the rate limit, or update saved key options |
 | DELETE | `/v1/keys/{id}` | session | Revoke |
 | GET | `/v1/admin/accounts` | admin | List accounts |
 | POST | `/v1/admin/accounts` | admin | Create an account |
 | GET | `/v1/whoami` | API key | Check a key |
 | GET | `/v1/proxy/usage` | API key | Read the authenticated key's proxy request count and response bytes |
-| POST | `/v1/scrape` | API key | Scrape the bookstore and save the finished job |
+| POST | `/v1/scrape` | API key | Queue a scrape and return the job ID with HTTP `202` |
 | GET | `/v1/jobs` | API key | List the account's recent jobs, newest first |
 | GET | `/v1/jobs/{id}` | API key | Read a saved job from the account |
-| GET | `/v1/credits` | API key | Read the account's scrape credit balance |
+| GET | `/v1/credits` | API key | Read the account's credit balance and the amount available for new jobs |
 
 API keys look like `rk_<8-char prefix>_<43-char secret>`. Send one as
 `Authorization: Bearer <key>` or `X-API-Key: <key>`. Only a SHA-256 hash and the prefix are stored.
@@ -142,10 +142,11 @@ two containers inside Docker.
 
 ## Scrape the test bookstore
 
-`POST /v1/scrape` fetches the private Docker URL `http://target-sim:8080/books` directly. It reads the
-page's HTML and returns the book titles, prices, and currency as JSON. The request waits for the
-scrape to finish, and you can look up the result later using the job ID. Background jobs are planned
-for phase 4b.
+`POST /v1/scrape` saves a job and returns HTTP `202` before making a request to the bookstore.
+The `scrape-worker` service fetches `http://target-sim:8080/books` on Docker's private network,
+extracts titles, prices, and currency from the HTML, and stores the result as JSON. Poll the
+URL in the `Location` header or use the job ID. The job stays `queued` while it waits, runs, or
+backs off before a retry. It finishes as `succeeded`, `failed`, or `blocked`.
 
 ```powershell
 $relayKey = '<your Relay API key>'
@@ -153,18 +154,30 @@ $relayHeaders = @{ 'X-API-Key' = $relayKey }
 $scrapeHeaders = @{ 'X-API-Key' = $relayKey; 'Idempotency-Key' = [guid]::NewGuid().ToString() }
 $body = @{ url = 'http://target-sim:8080/books' } | ConvertTo-Json
 $job = Invoke-RestMethod -Method Post -Uri http://localhost:8000/v1/scrape -Headers $scrapeHeaders -ContentType application/json -Body $body
+for ($i = 0; $i -lt 30 -and $job.status -eq 'queued'; $i++) {
+  Start-Sleep -Seconds 1
+  $job = Invoke-RestMethod "http://localhost:8000/v1/jobs/$($job.id)" -Headers $relayHeaders
+}
+$job.status
 $job.books
-Invoke-RestMethod "http://localhost:8000/v1/jobs/$($job.id)" -Headers $relayHeaders
 Invoke-RestMethod http://localhost:8000/v1/credits -Headers $relayHeaders
 ```
 
-Accounts start with 10 demo credits. A completed job with `status: succeeded` uses one credit.
-A job with `status: failed` is saved with an error code and costs zero credits. New submissions
-receive HTTP `402` when the account's credit balance reaches zero.
+Accounts start with 10 demo credits. A queued job reserves one credit from `available`. A
+successful job moves that reservation into a charge against `balance`. Failed or blocked jobs
+release the reservation and save an error code. New submissions receive HTTP `402` when no
+credits are available.
 
-Reusing `Idempotency-Key` within an account returns the original job and leaves the credit balance
-as it was. Use a new key to start a new job, including when retrying a saved failure. API keys
-belonging to the same account share its job history and credits.
+Reusing `Idempotency-Key` within an account returns the original job with its current status.
+Use a new idempotency key to start a new job. API keys belonging to the same account share job
+history and credits.
+
+The worker checks `robots.txt` before every attempt and spaces requests to the bookstore at least
+one second apart across workers. It always applies the robots policy for the simulated target.
+Disallowed URLs, access denials, rate-limit responses, and the simulator's CAPTCHA markers stop
+the job as `blocked`. Rate-limit responses also pause the queue for at least 30 seconds or longer
+if the server requests it. Temporary connection or server errors get up to three attempts.
+Postgres keeps pending jobs and retry times across worker restarts.
 
 ## Development
 

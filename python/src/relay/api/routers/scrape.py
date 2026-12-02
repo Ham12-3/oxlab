@@ -1,11 +1,10 @@
-"""Run a scrape, retrieve account-owned jobs and read the credit balance."""
+"""Queue scrapes, retrieve account-owned jobs and read credit balances."""
 
 import uuid
 from datetime import datetime
 from typing import Annotated
 
-import httpx
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from fastapi import APIRouter, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -13,12 +12,11 @@ from relay.api.deps import ApiKeyDep, SessionDep
 from relay.models import ScrapeJob
 from relay.models.scrape_job import JobStatus
 from relay.scraper.catalog import Book
-from relay.scraper.fetch import BOOKS_URL, get_scrape_client
-from relay.services.credits import SCRAPE_COST, credit_balance
-from relay.services.jobs import InactiveAccountError, InsufficientCreditsError, run_job
+from relay.scraper.fetch import BOOKS_URL
+from relay.services.credits import SCRAPE_COST, credit_balances
+from relay.services.jobs import InactiveAccountError, InsufficientCreditsError, submit_job
 
 router = APIRouter(prefix="/v1", tags=["scrape"])
-ScrapeClientDep = Annotated[httpx.AsyncClient, Depends(get_scrape_client)]
 
 
 class ScrapeRequest(BaseModel):
@@ -30,6 +28,7 @@ class JobResponse(BaseModel):
     url: str
     status: JobStatus
     created_at: datetime
+    attempts: int
     books: list[Book] | None
     error: str | None
     credits_charged: int
@@ -41,6 +40,7 @@ class JobResponse(BaseModel):
             url=job.url,
             status=job.status,
             created_at=job.created_at,
+            attempts=job.attempts,
             books=job.books,
             error=job.error,
             credits_charged=SCRAPE_COST if job.status == "succeeded" else 0,
@@ -49,24 +49,24 @@ class JobResponse(BaseModel):
 
 class CreditBalanceResponse(BaseModel):
     balance: int
+    available: int
 
 
 @router.post(
-    "/scrape", status_code=201, responses={200: {"description": "Previously submitted job"}}
+    "/scrape", status_code=202, responses={200: {"description": "Previously submitted job"}}
 )
 async def scrape(
     body: ScrapeRequest,
     response: Response,
     key: ApiKeyDep,
     session: SessionDep,
-    client: ScrapeClientDep,
     idempotency_key: Annotated[str | None, Header(min_length=1, max_length=128)] = None,
 ) -> JobResponse:
     if body.url != BOOKS_URL:
         raise HTTPException(422, f"The supported scrape URL is {BOOKS_URL}")
 
     try:
-        job, created = await run_job(session, key.account_id, client, idempotency_key)
+        job, created = await submit_job(session, key.account_id, idempotency_key)
     except InsufficientCreditsError:
         raise HTTPException(402, "Insufficient scrape credits") from None
     except InactiveAccountError:
@@ -102,4 +102,5 @@ async def get_job(job_id: uuid.UUID, key: ApiKeyDep, session: SessionDep) -> Job
 
 @router.get("/credits")
 async def get_credits(key: ApiKeyDep, session: SessionDep) -> CreditBalanceResponse:
-    return CreditBalanceResponse(balance=await credit_balance(session, key.account_id))
+    balance, available = await credit_balances(session, key.account_id)
+    return CreditBalanceResponse(balance=balance, available=available)

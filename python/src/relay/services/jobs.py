@@ -1,14 +1,14 @@
-"""Run scrape jobs and commit completed results and charges together."""
+"""Queue account-owned scrapes and reserve a credit for each pending job."""
 
 import uuid
 
-import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from relay.models import Account, CreditEntry, ScrapeJob
-from relay.scraper.fetch import BOOKS_URL, ScrapeError, fetch_books
-from relay.services.credits import SCRAPE_COST, credit_balance
+from relay.models import Account, ScrapeJob
+from relay.models.base import utcnow
+from relay.scraper.fetch import BOOKS_URL
+from relay.services.credits import SCRAPE_COST, credit_balances
 
 
 class InsufficientCreditsError(Exception):
@@ -19,14 +19,13 @@ class InactiveAccountError(Exception):
     pass
 
 
-async def run_job(
+async def submit_job(
     session: AsyncSession,
     account_id: uuid.UUID,
-    client: httpx.AsyncClient,
     idempotency_key: str | None,
 ) -> tuple[ScrapeJob, bool]:
     """Return the job and whether this call created it."""
-    # A bounded fetch runs inside the account lock to prevent double charges or overspending.
+    # The account lock serializes reservations and idempotency checks for its callers.
     lock = select(Account.id).where(Account.id == account_id, Account.is_active.is_(True))
     if await session.scalar(lock.with_for_update()) is None:
         raise InactiveAccountError
@@ -41,20 +40,17 @@ async def run_job(
             await session.commit()
             return existing, False
 
-    if await credit_balance(session, account_id) < SCRAPE_COST:
+    _, available = await credit_balances(session, account_id)
+    if available < SCRAPE_COST:
         raise InsufficientCreditsError
 
-    job = ScrapeJob(account_id=account_id, url=BOOKS_URL, idempotency_key=idempotency_key)
-    try:
-        job.books = await fetch_books(client)
-        job.status = "succeeded"
-    except ScrapeError as exc:
-        job.status = "failed"
-        job.error = exc.code
-
+    job = ScrapeJob(
+        account_id=account_id,
+        url=BOOKS_URL,
+        idempotency_key=idempotency_key,
+        status="queued",
+        available_at=utcnow(),
+    )
     session.add(job)
-    await session.flush()
-    if job.status == "succeeded":
-        session.add(CreditEntry(account_id=account_id, job_id=job.id, amount=-SCRAPE_COST))
     await session.commit()
     return job, True
