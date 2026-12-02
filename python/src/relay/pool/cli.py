@@ -1,7 +1,6 @@
 """Operator commands for the local proxy pool."""
 
 import asyncio
-from datetime import timedelta
 
 import typer
 
@@ -12,11 +11,6 @@ from relay.pool.endpoints import health_status, list_endpoints, seed_fixtures, s
 from relay.pool.health import check_pool
 
 app = typer.Typer(help="Manage the local proxy pool.", no_args_is_help=True)
-
-
-def _max_health_age() -> timedelta:
-    settings = get_settings()
-    return timedelta(seconds=3 * (settings.proxy_check_interval_s + settings.proxy_check_timeout_s))
 
 
 async def _seed() -> None:
@@ -56,7 +50,7 @@ def check(watch: bool = typer.Option(False, "--watch")) -> None:
 
 
 async def _show() -> None:
-    cutoff = utcnow() - _max_health_age()
+    cutoff = utcnow() - get_settings().proxy_health_max_age
     async with get_sessionmaker()() as session:
         endpoints = await list_endpoints(session)
     if not endpoints:
@@ -73,7 +67,7 @@ def show() -> None:
 
 async def _next() -> str | None:
     async with get_sessionmaker().begin() as session:
-        endpoint = await select_endpoint(session, _max_health_age())
+        endpoint = await select_endpoint(session, get_settings().proxy_health_max_age)
         return endpoint.name if endpoint is not None else None
 
 

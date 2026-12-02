@@ -2,7 +2,7 @@
 
 from fastapi import FastAPI
 
-from relay.api.routers import admin, auth, keys, whoami
+from relay.api.routers import admin, auth, keys, proxy_usage, whoami
 
 
 def create_app() -> FastAPI:
@@ -12,7 +12,7 @@ def create_app() -> FastAPI:
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
-    for module in (auth, keys, admin, whoami):
+    for module in (auth, keys, admin, whoami, proxy_usage):
         app.include_router(module.router)
     return app
 

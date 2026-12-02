@@ -4,5 +4,6 @@ from relay.models.account import Account
 from relay.models.api_key import ApiKey
 from relay.models.base import Base
 from relay.models.proxy_endpoint import ProxyEndpoint
+from relay.models.proxy_usage import ProxyUsage
 
-__all__ = ["Account", "ApiKey", "Base", "ProxyEndpoint"]
+__all__ = ["Account", "ApiKey", "Base", "ProxyEndpoint", "ProxyUsage"]

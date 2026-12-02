@@ -1,8 +1,8 @@
 # Relay
 
 Relay is a learning project for building a proxy gateway and a web scraping API. The current
-stack provides account management, API keys, and a local proxy pool demo. The planned scraper
-will use the simulated target, the toscrape.com practice sites, and sites the owner adds.
+stack provides account management, API keys, a local proxy pool, and a Go proxy gateway. The
+planned scraper will use the simulated target, the toscrape.com practice sites, and sites the owner adds.
 CAPTCHA solving and personal data collection are outside the project scope.
 
 ## Status
@@ -11,8 +11,8 @@ CAPTCHA solving and personal data collection are outside the project scope.
 |---|---|---|
 | 1 | Repo layout, Docker Compose, Postgres, Redis, migrations, API key auth | Done |
 | 2 | Proxy pool manager, health checker, fake upstream proxies, seed data | Done |
-| 3 | Go gateway with username options, sticky sessions, byte metering | Next |
-| 4a | target-sim, scrape API, jobs, credit ledger | |
+| 3 | Go gateway with username options, sticky sessions, byte metering | Done |
+| 4a | target-sim, scrape API, jobs, credit ledger | Next |
 | 4b | Workers, block detection, retries, robots.txt, politeness | |
 | 5 | Playwright rendering and markdown output | |
 | 6 | Parser registry and AI parser (Copilot) | |
@@ -28,8 +28,8 @@ docker compose up --build
 
 On start, the `migrate` service runs the Alembic migrations, registers the two local proxy fixtures,
 and creates the admin account from `RELAY_ADMIN_EMAIL` / `RELAY_ADMIN_PASSWORD` if it doesn't exist.
-The API is on
-http://localhost:8000 and its interactive docs are at http://localhost:8000/docs.
+The API is on http://localhost:8000 and its interactive docs are at http://localhost:8000/docs.
+The local HTTP proxy gateway listens on `127.0.0.1:8081`.
 
 ## Layout
 
@@ -39,7 +39,7 @@ python/              one uv project
   src/relay/         API, services, models, and local proxy pool
   migrations/        Alembic
   tests/
-gateway/             Go proxy gateway (phase 3)
+gateway/             Go HTTP proxy gateway and tests
 dashboard/           Next.js dashboard (phase 7)
 infra/               Prometheus and Grafana config (phase 8)
 ```
@@ -62,6 +62,7 @@ an API key and demonstrates how future scraper endpoints will authenticate.
 | GET | `/v1/admin/accounts` | admin | List accounts |
 | POST | `/v1/admin/accounts` | admin | Create an account |
 | GET | `/v1/whoami` | API key | Check a key. The scrape endpoints will use the same auth |
+| GET | `/v1/proxy/usage` | API key | Read the authenticated key's proxy request count and response bytes |
 
 API keys look like `rk_<8-char prefix>_<43-char secret>`. Send one as
 `Authorization: Bearer <key>` or `X-API-Key: <key>`. Only a SHA-256 hash and the prefix are stored.
@@ -106,7 +107,32 @@ docker compose exec proxy-checker relay proxies check
 
 The manual check updates health immediately. The background checker also runs on its own about
 every ten seconds by default. The `next` command records a selection and prints the proxy name.
-The gateway and scrape API arrive in later phases.
+
+## Send requests through the gateway
+
+Use an API key from `POST /v1/keys` as the proxy password. In PowerShell, replace the placeholder
+with that key and run the following from the repository root.
+
+```powershell
+$relayKey = '<your Relay API key>'
+$relayTarget = 'http://proxy-test-target:8080/probe'
+curl.exe -i --proxy http://127.0.0.1:8081 --proxy-user "relay:$relayKey" $relayTarget
+curl.exe -i --proxy http://127.0.0.1:8081 --proxy-user "relay:$relayKey" $relayTarget
+curl.exe -i --proxy http://127.0.0.1:8081 --proxy-user "relay-session-demo:$relayKey" $relayTarget
+curl.exe -i --proxy http://127.0.0.1:8081 --proxy-user "relay-session-demo:$relayKey" $relayTarget
+curl.exe -H "X-API-Key: $relayKey" http://localhost:8000/v1/proxy/usage
+```
+
+- `relay` selects the least recently selected healthy proxy. The `X-Relay-Proxy` response header
+  shows which proxy handled each request.
+- `relay-session-demo` pins requests from that API key to the same healthy proxy. Replace `demo`
+  with a label of 1–32 letters, digits, underscores, or hyphens. The pin lasts for ten minutes after
+  its last use and moves to a healthy proxy when the checker marks the pinned one unavailable.
+- Each successful probe adds one request and 15 response body bytes to that key's totals. The four
+  requests above add 60 bytes. Gateway requests share the API key's existing rate limit.
+
+The gateway accepts HTTP GET for the single local probe URL. In this demo, the proxy names represent
+two containers inside Docker. The scrape API comes in phase 4a.
 
 ## Development
 
@@ -119,6 +145,8 @@ uv sync
 uv run pytest -q
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 ```
+
+From `gateway/`, run `go test ./...` and `go vet ./...`.
 
 Tests build a separate `relay_test` database from the Alembic migrations (upgrade, downgrade,
 upgrade), check the models match the migrations, and roll back each test's transaction. Redis is

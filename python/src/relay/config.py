@@ -1,5 +1,6 @@
 """Application settings, read from environment variables prefixed with RELAY_."""
 
+from datetime import timedelta
 from functools import lru_cache
 
 from pydantic import Field, SecretStr
@@ -25,6 +26,11 @@ class Settings(BaseSettings):
     admin_password: SecretStr | None = None
     proxy_check_interval_s: float = Field(default=10, gt=0)
     proxy_check_timeout_s: float = Field(default=3, gt=0)
+    gateway_token: SecretStr | None = None
+
+    @property
+    def proxy_health_max_age(self) -> timedelta:
+        return timedelta(seconds=3 * (self.proxy_check_interval_s + self.proxy_check_timeout_s))
 
 
 @lru_cache

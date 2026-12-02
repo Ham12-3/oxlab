@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,11 +20,23 @@ async def list_endpoints(session: AsyncSession) -> list[ProxyEndpoint]:
     return list(await session.scalars(select(ProxyEndpoint).order_by(ProxyEndpoint.name)))
 
 
+def _healthy_endpoints(max_age: timedelta) -> Select[ProxyEndpoint]:
+    return select(ProxyEndpoint).where(
+        ProxyEndpoint.is_healthy.is_(True), ProxyEndpoint.checked_at >= utcnow() - max_age
+    )
+
+
+async def get_healthy_endpoint(
+    session: AsyncSession, name: str, max_age: timedelta
+) -> ProxyEndpoint | None:
+    stmt = _healthy_endpoints(max_age).where(ProxyEndpoint.name == name)
+    return (await session.scalars(stmt)).one_or_none()
+
+
 async def select_endpoint(session: AsyncSession, max_age: timedelta) -> ProxyEndpoint | None:
     """Select the least recently used healthy endpoint. Commit to record the selection."""
     stmt = (
-        select(ProxyEndpoint)
-        .where(ProxyEndpoint.is_healthy.is_(True), ProxyEndpoint.checked_at >= utcnow() - max_age)
+        _healthy_endpoints(max_age)
         .order_by(ProxyEndpoint.selected_at.asc().nulls_first(), ProxyEndpoint.name)
         .limit(1)
         .with_for_update(skip_locked=True)
