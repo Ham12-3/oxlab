@@ -143,6 +143,91 @@ select {
   color: #dae5f1;
   max-width: 310px;
 }
+.web-workspace a {
+  color: #194e75;
+  text-underline-offset: 3px;
+}
+.web-workspace nav {
+  margin-left: auto;
+}
+.web-workspace header button {
+  margin-left: 0;
+}
+.web-workspace .poster {
+  display: grid;
+  align-content: center;
+}
+.search-box,
+.web-results article {
+  background: #fff;
+  border: 1px solid #c8d4dc;
+  border-radius: 10px;
+  padding: 24px;
+}
+.search-inputs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 140px auto;
+  align-items: end;
+  gap: 16px;
+}
+.search-inputs label {
+  margin: 0;
+}
+.search-inputs button {
+  min-height: 43px;
+}
+.route-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 16px;
+}
+.route-line button {
+  font-size: 13px;
+  padding: 6px 10px;
+}
+.web-workspace small {
+  color: #526578;
+}
+.setup,
+.extraction {
+  border-left: 3px solid #417294;
+  margin-top: 22px;
+  padding: 14px 18px;
+  background: #f2f6f8;
+  overflow-wrap: anywhere;
+}
+.setup p {
+  margin: 8px 0;
+}
+.setup a,
+.extraction small {
+  display: block;
+  margin-top: 8px;
+}
+.web-results {
+  margin-top: 36px;
+}
+.web-results h2 {
+  margin-bottom: 6px;
+}
+.web-results article {
+  margin-top: 14px;
+  overflow-wrap: anywhere;
+}
+.web-results h3 {
+  margin: 6px 0;
+}
+@media (max-width: 700px) {
+  .search-inputs {
+    grid-template-columns: 1fr;
+  }
+  .web-workspace header {
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+}
 .spines {
   height: 70px;
   display: flex;

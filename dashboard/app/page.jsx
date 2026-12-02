@@ -1,15 +1,14 @@
 "use client";
 import { useEffect, useState } from "react";
 
-async function request(path, { key, method, body } = {}) {
+async function request(path, body) {
   const response = await fetch("/v1/" + path, {
-    method: method || "GET",
+    method: body ? "POST" : "GET",
     cache: "no-store",
-    headers: {
-      "Content-Type": "application/json",
-      ...(key ? { "X-API-Key": key } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
+    ...(body && {
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
@@ -22,20 +21,29 @@ async function request(path, { key, method, body } = {}) {
   return response.status === 204 ? null : response.json();
 }
 
-export default function Workspace() {
+function RouteLabel({ network }) {
+  return (
+    <small>
+      Docker route {network.route.toUpperCase()} · Private IP{" "}
+      {network.container_ip} ·{" "}
+      {network.upstream
+        ? "Configured SOCKS5 proxy"
+        : "Host internet connection"}
+    </small>
+  );
+}
+
+export default function WebSearch() {
   const [account, setAccount] = useState(null);
   const [ready, setReady] = useState(false);
-  const [key, setKey] = useState("");
-  const [keys, setKeys] = useState([]);
-  const [jobs, setJobs] = useState([]);
-  const [credits, setCredits] = useState(null);
-  const [selected, select] = useState(null);
+  const [route, setRoute] = useState("a");
+  const [network, setNetwork] = useState(null);
+  const [phrase, setPhrase] = useState("");
+  const [publicIp, setPublicIp] = useState(null);
+  const [results, setResults] = useState(null);
+  const [page, setPage] = useState(null);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [poll, refresh] = useState(0);
-  const [render, setRender] = useState(false);
-  const [parser, setParser] = useState("catalog");
-  const [copilot, enableCopilot] = useState(false);
+  const [busy, setBusy] = useState("");
   useEffect(() => {
     request("auth/me")
       .then(setAccount)
@@ -44,82 +52,64 @@ export default function Workspace() {
   }, []);
   useEffect(() => {
     let active = true;
-    if (account)
-      request("keys")
-        .then((data) => {
-          if (active) setKeys(data);
+    if (account) {
+      request("web/status?route=" + route)
+        .then((value) => {
+          if (active) setNetwork(value);
         })
         .catch((e) => {
           if (active) setError(e.message);
         });
-    return () => {
-      active = false;
-    };
-  }, [account, poll]);
-  useEffect(() => {
-    let active = true,
-      timer;
-    if (key && account) {
-      const update = async () => {
-        try {
-          const [recent, balance] = await Promise.all([
-            request("jobs", { key }),
-            request("credits", { key }),
-          ]);
-          if (!active) return;
-          setJobs(recent);
-          setCredits(balance);
-          if (recent.some((j) => j.status === "queued"))
-            timer = setTimeout(update, 3500);
-        } catch (e) {
-          if (active) setError(e.message);
-        }
-      };
-      update();
     }
     return () => {
       active = false;
-      clearTimeout(timer);
     };
-  }, [account, key, poll]);
-  async function act(fn) {
+  }, [account, route]);
+  async function act(action, fn) {
     setError("");
-    setBusy(true);
+    setBusy(action);
     try {
       await fn();
     } catch (e) {
       setError(e.message);
     } finally {
-      setBusy(false);
+      setBusy("");
     }
   }
-  async function activate(value) {
-    const available = await request("parsers", { key: value });
-    setKey(value);
-    enableCopilot(available.copilot);
-    setParser("catalog");
-    refresh((v) => v + 1);
+  async function search(event) {
+    event.preventDefault();
+    setPage(null);
+    setResults(null);
+    await act("search", async () => {
+      const data = await request("web/search", {
+        phrase: phrase.trim(),
+        route,
+      });
+      setResults({ ...data, phrase: phrase.trim() });
+    });
   }
-  const current = jobs.find((j) => j.id === selected) || jobs[0];
   return (
-    <main>
+    <main className="web-workspace">
       <header>
         <div className="brand">
           <i aria-hidden="true">≋</i> Relay
         </div>
-        <span>Scrape workspace</span>
+        <nav>
+          <a href="/catalog">Bookstore demo</a>
+        </nav>
         {account && (
           <button
             className="quiet"
+            disabled={!!busy}
             onClick={() =>
-              act(async () => {
-                await request("auth/logout", { method: "POST" });
+              act("logout", async () => {
+                await request("auth/logout", {});
                 setAccount(null);
-                setKey("");
-                setJobs([]);
-                setKeys([]);
-                setCredits(null);
-                select(null);
+                setResults(null);
+                setNetwork(null);
+                setPage(null);
+                setPhrase("");
+                setPublicIp(null);
               })
             }
           >
@@ -133,35 +123,24 @@ export default function Workspace() {
       ) : !account ? (
         <section className="login">
           <div className="poster">
-            <div className="spines" aria-hidden="true">
-              <b />
-              <b />
-              <b />
-              <b />
-              <b />
-            </div>
-            <h1>
-              The bookstore
-              <br />
-              workspace.
-            </h1>
-            <p>Collect book titles and prices from the Relay test catalog.</p>
+            <h1>Search the web.</h1>
+            <p>
+              Find a page by keyword, then read its text through a Docker route
+              you choose.
+            </p>
           </div>
           <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const f = new FormData(e.currentTarget);
-              act(async () =>
-                setAccount(
-                  await request("auth/login", {
-                    method: "POST",
-                    body: Object.fromEntries(f),
-                  }),
-                ),
+            onSubmit={(event) => {
+              event.preventDefault();
+              const credentials = Object.fromEntries(
+                new FormData(event.currentTarget),
+              );
+              act("login", async () =>
+                setAccount(await request("auth/login", credentials)),
               );
             }}
           >
-            <h2>Sign in</h2>
+            <h2>Sign in to Relay</h2>
             <label>
               Email
               <input
@@ -174,207 +153,162 @@ export default function Workspace() {
             <label>
               Password
               <input
-                type="password"
                 name="password"
+                type="password"
                 autoComplete="current-password"
                 required
               />
             </label>
-            <button disabled={busy}>Open workspace</button>
+            <button disabled={!!busy}>Sign in</button>
           </form>
         </section>
       ) : (
         <>
           <section className="heading">
             <div>
-              <h1>Bookstore console</h1>
-              <p>{account.email}</p>
+              <h1>Search the web.</h1>
+              <p>
+                Enter a phrase to find links and snippets from Brave Search.
+                Choose a page to extract its text.
+              </p>
             </div>
-            {credits && (
-              <strong>
-                {credits.available} <small>credits available</small>
-              </strong>
-            )}
           </section>
-          <div className="columns">
-            <section>
-              <h2>New scrape</h2>
-              {!key ? (
-                <>
-                  <p>Connect an API key to run jobs and view results.</p>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const v = new FormData(e.currentTarget).get("key");
-                      act(() => activate(v));
-                    }}
-                  >
-                    <label>
-                      Existing API key
-                      <input name="key" type="password" required />
-                    </label>
-                    <button disabled={busy}>Use key</button>
-                  </form>
-                  <button
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() =>
-                      act(async () => {
-                        const result = await request("keys", {
-                          method: "POST",
-                          body: { name: "Dashboard" },
-                        });
-                        await activate(result.key);
-                      })
-                    }
-                  >
-                    Create dashboard key
-                  </button>
-                </>
-              ) : (
-                <>
-                  <label>
-                    Target
-                    <input value="Relay test bookstore" readOnly />
-                  </label>
-                  <label>
-                    Parser
-                    <select
-                      value={parser}
-                      onChange={(e) => setParser(e.target.value)}
-                    >
-                      <option value="catalog">Catalog</option>
-                      <option disabled={!copilot} value="copilot">
-                        Copilot · Anthropic
-                      </option>
-                    </select>
-                  </label>
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={render}
-                      onChange={(e) => setRender(e.target.checked)}
-                    />{" "}
-                    Render JavaScript
-                  </label>
-                  <button
-                    disabled={busy || credits?.available === 0}
-                    onClick={() =>
-                      act(async () => {
-                        const j = await request("scrape", {
-                          key,
-                          method: "POST",
-                          body: {
-                            url: "http://target-sim:8080/books",
-                            render,
-                            parser,
-                          },
-                        });
-                        select(j.id);
-                        refresh((v) => v + 1);
-                      })
-                    }
-                  >
-                    Run scrape · 1 credit
-                  </button>
-                  <details>
-                    <summary>Show active API key</summary>
-                    <code>{key}</code>
-                  </details>
-                </>
-              )}
-              <h2 className="sub">API keys</h2>
-              {keys
-                .filter((k) => k.is_active)
-                .map((k) => (
-                  <div className="row" key={k.id}>
-                    <span>
-                      {k.name}
-                      <small>{k.prefix}</small>
-                    </span>
-                    <button
-                      className="quiet"
-                      disabled={busy}
-                      onClick={() =>
-                        act(async () => {
-                          await request("keys/" + k.id, { method: "DELETE" });
-                          if (key.startsWith("rk_" + k.prefix + "_")) {
-                            setKey("");
-                            setJobs([]);
-                            setCredits(null);
-                          }
-                          refresh((v) => v + 1);
-                        })
-                      }
-                    >
-                      Revoke
-                    </button>
-                  </div>
-                ))}
-            </section>
-            <section>
-              <h2>Job history</h2>
-              {!jobs.length && (
+          <form className="search-box" onSubmit={search}>
+            <div className="search-inputs">
+              <label>
+                Search phrase
+                <input
+                  type="search"
+                  required
+                  maxLength={300}
+                  value={phrase}
+                  onChange={(e) => setPhrase(e.target.value)}
+                  placeholder="e.g. how tidal energy works"
+                />
+              </label>
+              <label>
+                Docker route
+                <select
+                  value={route}
+                  disabled={!!busy}
+                  onChange={(e) => {
+                    if (e.target.value === route) return;
+                    setRoute(e.target.value);
+                    setNetwork(null);
+                    setPublicIp(null);
+                    setError("");
+                  }}
+                >
+                  <option value="a">Route A</option>
+                  <option value="b">Route B</option>
+                </select>
+              </label>
+              <button
+                disabled={
+                  !!busy ||
+                  !phrase.trim() ||
+                  network?.search_configured === false
+                }
+              >
+                {busy === "search" ? "Searching…" : "Search web"}
+              </button>
+            </div>
+            {network && (
+              <div className="route-line">
+                <RouteLabel network={network} />
+                <button
+                  type="button"
+                  className="quiet"
+                  disabled={!!busy}
+                  onClick={() =>
+                    act("ip", async () => {
+                      setPublicIp(null);
+                      setPublicIp(
+                        await request("web/public-ip?route=" + route, {}),
+                      );
+                    })
+                  }
+                >
+                  {busy === "ip" ? "Checking…" : "Check public IP"}
+                </button>
+                {publicIp && (
+                  <small role="status">
+                    Public IP seen by ipify · {publicIp.ip}
+                  </small>
+                )}
+              </div>
+            )}
+            {network?.search_configured === false && (
+              <aside className="setup">
+                <strong>Connect Brave Search</strong>
                 <p>
-                  {key
-                    ? "Your submitted jobs appear here."
-                    : "Connect a key to load job history."}
+                  Add your key as <b>RELAY_BRAVE_SEARCH_API_KEY</b> in the
+                  project’s <b>.env</b> file. Then run this command from the
+                  project folder.
+                </p>
+                <code>docker compose up -d web-route-a web-route-b</code>
+                <a
+                  href="https://api-dashboard.search.brave.com/"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Get a Brave Search key ↗
+                </a>
+              </aside>
+            )}
+          </form>
+          {results && (
+            <section className="web-results">
+              <h2>Results for “{results.phrase}”</h2>
+              <RouteLabel network={results.network} />
+              {!results.hits.length && (
+                <p>
+                  Brave returned no eligible HTTPS links. Try another phrase.
                 </p>
               )}
-              {jobs.map((j) => (
-                <button
-                  className={"job " + (j.id === current?.id ? "chosen" : "")}
-                  key={j.id}
-                  onClick={() => select(j.id)}
-                >
-                  <span>
-                    {j.render ? "Browser" : "HTML"} scrape
-                    <small>{new Date(j.created_at).toLocaleString()}</small>
-                  </span>
-                  <em>{j.status}</em>
-                </button>
+              {results.hits.map((hit) => (
+                <article key={hit.selection}>
+                  <small>{new URL(hit.url).hostname}</small>
+                  <h3>
+                    <a href={hit.url} target="_blank" rel="noreferrer">
+                      {hit.title}
+                    </a>
+                  </h3>
+                  {hit.snippet && <p>{hit.snippet}</p>}
+                  <button
+                    className="quiet"
+                    disabled={!!busy}
+                    onClick={() =>
+                      act(hit.selection, async () => {
+                        setPage(null);
+                        const data = await request("web/scrape", {
+                          selection: hit.selection,
+                        });
+                        setPage({ ...data, selection: hit.selection });
+                      })
+                    }
+                  >
+                    {busy === hit.selection
+                      ? "Reading page…"
+                      : "Scrape this page"}
+                  </button>
+                  {page?.selection === hit.selection && (
+                    <section className="extraction" aria-live="polite">
+                      <h3>Extracted page text</h3>
+                      <a href={page.url} target="_blank" rel="noreferrer">
+                        {page.title || page.url}
+                      </a>
+                      <p>{page.text}</p>
+                      <RouteLabel network={page.network} />
+                      <small>
+                        Fetched {new Date(page.fetched_at).toLocaleString()}
+                      </small>
+                    </section>
+                  )}
+                </article>
               ))}
-              {current && (
-                <div className="results">
-                  <h2>Job result</h2>
-                  {current.error && <p>{current.error}</p>}
-                  {current.books?.map((b, i) => (
-                    <div className="row" key={i}>
-                      {b.title}
-                      <span>
-                        {b.currency} {b.price}
-                      </span>
-                    </div>
-                  ))}
-                  {current.status === "queued" && (
-                    <p>Waiting for the worker…</p>
-                  )}
-                  {current.books && (
-                    <button
-                      className="secondary"
-                      onClick={() =>
-                        act(async () => {
-                          const r = await fetch(
-                            "/v1/jobs/" + current.id + "/markdown",
-                            { headers: { "X-API-Key": key } },
-                          );
-                          if (!r.ok) throw Error("Download failed");
-                          const url = URL.createObjectURL(await r.blob());
-                          const a = document.createElement("a");
-                          a.href = url;
-                          a.download = "relay-books.md";
-                          a.click();
-                          setTimeout(() => URL.revokeObjectURL(url), 1000);
-                        })
-                      }
-                    >
-                      Download Markdown
-                    </button>
-                  )}
-                </div>
-              )}
             </section>
-          </div>
+          )}
         </>
       )}
     </main>

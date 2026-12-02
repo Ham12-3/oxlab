@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -27,12 +28,21 @@ class Settings(BaseSettings):
     proxy_check_interval_s: float = Field(default=10, gt=0)
     proxy_check_timeout_s: float = Field(default=3, gt=0)
     gateway_token: SecretStr | None = None
+    web_token: SecretStr | None = None
     anthropic_api_key: SecretStr | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
     copilot_model: str = "claude-sonnet-5-5"
 
     @property
     def proxy_health_max_age(self) -> timedelta:
         return timedelta(seconds=3 * (self.proxy_check_interval_s + self.proxy_check_timeout_s))
+
+
+class WebRouteSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="RELAY_", extra="ignore")
+    web_route: Literal["a", "b"]
+    web_token: SecretStr = Field(min_length=16)
+    brave_search_api_key: SecretStr | None = None
+    web_proxy: SecretStr | None = None
 
 
 @lru_cache

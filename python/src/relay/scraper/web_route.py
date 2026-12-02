@@ -1,0 +1,172 @@
+"""Internal Docker route. Each instance owns its outbound network configuration."""
+
+import asyncio
+import ipaddress
+import secrets
+from datetime import UTC, datetime
+from html import unescape
+from typing import Annotated, Literal
+
+import httpx
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from pydantic import BaseModel, Field, StringConstraints
+
+from relay.config import WebRouteSettings
+from relay.scraper.web_page import public_url, scrape_page
+
+Route = Literal["a", "b"]
+Phrase = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+BRAVE_URL = "https://api.search.brave.com/res/v1/web/search"
+
+
+class PhraseInput(BaseModel):
+    phrase: Phrase
+
+
+class PageInput(BaseModel):
+    url: str = Field(max_length=8192)
+
+
+class Hit(BaseModel):
+    title: str
+    url: str
+    snippet: str
+
+
+class RouteInfo(BaseModel):
+    route: Route
+    container_ip: str
+    upstream: bool
+    search_configured: bool
+
+
+class Found(BaseModel):
+    network: RouteInfo
+    hits: list[Hit]
+
+
+class Page(BaseModel):
+    network: RouteInfo
+    fetched_at: datetime
+    url: str
+    title: str
+    text: str
+
+
+def route_settings() -> WebRouteSettings:
+    return WebRouteSettings()
+
+
+Config = Annotated[WebRouteSettings, Depends(route_settings)]
+
+
+def authenticate(config: Config, x_route_token: Annotated[str, Header()] = "") -> None:
+    if not secrets.compare_digest(
+        x_route_token.encode(), config.web_token.get_secret_value().encode()
+    ):
+        raise HTTPException(403, "Route access denied.")
+
+
+app = FastAPI(dependencies=[Depends(authenticate)], docs_url=None, redoc_url=None)
+
+
+def network(request: Request, config: Config) -> RouteInfo:
+    return RouteInfo(
+        route=config.web_route,
+        container_ip=request.scope["server"][0],
+        upstream=bool(config.web_proxy),
+        search_configured=bool(config.brave_search_api_key),
+    )
+
+
+def outbound(config: WebRouteSettings) -> httpx.AsyncClient:
+    proxy = config.web_proxy.get_secret_value() if config.web_proxy else None
+    if proxy and not proxy.startswith("socks5://"):
+        raise HTTPException(503, "Configure this route with a SOCKS5 proxy URL.")
+    return httpx.AsyncClient(proxy=proxy, trust_env=False, timeout=8, follow_redirects=False)
+
+
+@app.post("/status")
+async def status(request: Request, config: Config) -> RouteInfo:
+    return network(request, config)
+
+
+@app.post("/public-ip")
+async def public_ip(config: Config) -> dict[str, str]:
+    try:
+        async with asyncio.timeout(12), outbound(config) as client:
+            response = await client.get("https://api64.ipify.org")
+            response.raise_for_status()
+            address = ipaddress.ip_address(response.text.strip())
+            if not address.is_global or address.is_multicast:
+                raise ValueError
+    except (OSError, httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(
+            502, "The public IP check could not reach ipify on this route."
+        ) from exc
+    return {"route": config.web_route, "ip": str(address)}
+
+
+async def search_provider(client: httpx.AsyncClient, phrase: str, key: str) -> list[Hit]:
+    response = await client.get(
+        BRAVE_URL,
+        params={"q": phrase, "count": 10, "text_decorations": "false"},
+        headers={"X-Subscription-Token": key, "Accept": "application/json"},
+    )
+    if response.status_code == 429:
+        raise HTTPException(429, "Brave Search has reached its request limit. Try again later.")
+    if response.status_code in (401, 403):
+        raise HTTPException(
+            503, "Brave Search rejected the configured key. Check its subscription."
+        )
+    if response.status_code != 200:
+        raise HTTPException(502, f"Brave Search returned HTTP {response.status_code}.")
+    try:
+        raw = response.json().get("web", {}).get("results", [])
+        if not isinstance(raw, list):
+            raise ValueError
+    except (ValueError, AttributeError) as exc:
+        raise HTTPException(502, "Brave returned an unreadable search response.") from exc
+    hits = []
+    for item in raw[:10]:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url")
+        if not isinstance(url, str) or len(url) > 8192:
+            continue
+        try:
+            href = str(public_url(url))
+        except HTTPException:
+            continue
+        hits.append(
+            Hit(
+                url=href,
+                title=unescape(str(item.get("title") or href))[:300],
+                snippet=unescape(str(item.get("description") or ""))[:1200],
+            )
+        )
+    return hits
+
+
+@app.post("/search")
+async def search(body: PhraseInput, request: Request, config: Config) -> Found:
+    if not config.brave_search_api_key:
+        raise HTTPException(503, "Add a Brave Search API key to enable web search.")
+    try:
+        async with asyncio.timeout(14), outbound(config) as client:
+            hits = await search_provider(
+                client, body.phrase, config.brave_search_api_key.get_secret_value()
+            )
+    except (OSError, httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(502, "This route could not reach Brave Search.") from exc
+    return Found(network=network(request, config), hits=hits)
+
+
+@app.post("/scrape")
+async def scrape(body: PageInput, request: Request, config: Config) -> Page:
+    try:
+        async with asyncio.timeout(20), outbound(config) as client:
+            page = await scrape_page(client, body.url)
+    except (OSError, httpx.HTTPError, ValueError, LookupError) as exc:
+        raise HTTPException(502, "This route could not read the website.") from exc
+    return Page(network=network(request, config), fetched_at=datetime.now(UTC), **page)

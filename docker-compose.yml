@@ -15,7 +15,31 @@ x-proxy-fixture: &proxy-fixture
     - ./python/src/relay/pool/fixtures.py:/fixtures.py:ro
   networks: [proxy-lab]
 
+x-web-route: &web-route
+  build: ./python
+  command: ["uvicorn", "relay.scraper.web_route:app", "--host", "0.0.0.0", "--port", "8003"]
+  networks: [web-routes]
+  restart: unless-stopped
+
+x-web-env: &web-env
+  RELAY_WEB_TOKEN: ${RELAY_WEB_TOKEN:-${RELAY_SECRET_KEY}}
+  RELAY_BRAVE_SEARCH_API_KEY: ${RELAY_BRAVE_SEARCH_API_KEY:-}
+
 services:
+  web-route-a:
+    <<: *web-route
+    environment:
+      <<: *web-env
+      RELAY_WEB_ROUTE: a
+      RELAY_WEB_PROXY: ${RELAY_WEB_PROXY_A:-}
+
+  web-route-b:
+    <<: *web-route
+    environment:
+      <<: *web-env
+      RELAY_WEB_ROUTE: b
+      RELAY_WEB_PROXY: ${RELAY_WEB_PROXY_B:-}
+
   metrics:
     build: ./python
     command: ["uvicorn", "relay.api.metrics:app", "--host", "0.0.0.0", "--port", "8002"]
@@ -93,13 +117,19 @@ services:
 
   api:
     build: ./python
+    networks: [default, web-routes]
     command: ["uvicorn", "relay.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       <<: *python-env
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      RELAY_WEB_TOKEN: ${RELAY_WEB_TOKEN:-${RELAY_SECRET_KEY}}
     ports:
       - "${API_HOST_PORT:-8000}:8000"
     depends_on:
+      web-route-a:
+        condition: service_started
+      web-route-b:
+        condition: service_started
       migrate:
         condition: service_completed_successfully
       redis:
@@ -191,6 +221,7 @@ services:
       - proxy-checker
 
 networks:
+  web-routes: {}
   proxy-lab:
     internal: true
   scrape-lab:

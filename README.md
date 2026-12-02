@@ -1,10 +1,8 @@
 # Relay
 
-Relay is a learning project for building a proxy gateway and a web scraping API. The current
-stack provides account management, API keys, a local proxy pool, a Go proxy gateway, and a scraping
-API for the simulated bookstore. The supplied deployment accepts the local bookstore URL and
-uses two private Docker proxies for the gateway demo.
-CAPTCHA solving and personal data collection are outside the project scope.
+Relay searches the wider web with Brave Search and reads the text of a result you select.
+The dashboard shows the source link, the provider's snippet and the Docker route used.
+A separate bookstore demo exercises the local queue and credit ledger. The local proxy gateway has its own test target.
 
 ## Status
 
@@ -32,7 +30,18 @@ and creates the admin account from `RELAY_ADMIN_EMAIL` / `RELAY_ADMIN_PASSWORD` 
 The API is on http://localhost:8000 and its interactive docs are at http://localhost:8000/docs.
 The local HTTP proxy gateway listens on `127.0.0.1:8081`.
 
-Open the [dashboard](http://localhost:3000) and sign in with your Relay account. Connect an existing API key or create one in the workspace. The dashboard keeps its active key in memory for the current page session.
+## Search the wider web
+
+1. Get a [Brave Search API key](https://api-dashboard.search.brave.com/) with web search access. Put it in the project’s `.env` as `RELAY_BRAVE_SEARCH_API_KEY`.
+2. Run `docker compose up -d web-route-a web-route-b` after changing the key or proxies.
+3. Open the [dashboard](http://localhost:3000), sign in, enter a phrase, choose route A or B, and press **Search web**.
+4. Select **Scrape this page** under a result. Relay fetches the selected page on the same route and displays up to 6,000 characters of text, its source and fetch time.
+
+Both routes run in separate Docker containers. The displayed address is the private container IP. Both normally use the host’s public internet connection. To use distinct public IPs, set `RELAY_WEB_PROXY_A` and `RELAY_WEB_PROXY_B` to SOCKS5 URLs for proxies you control with different public exit addresses. Each configured proxy handles both the Brave request and the selected page fetch.
+
+Web search uses your signed-in session. Your Brave subscription covers search requests. Each result selection belongs to your account and expires after 30 minutes. The page fetch reads public HTTPS HTML, checks robots.txt, and reports redirects, access refusals, oversized documents and unsupported content. It displays the extraction immediately. The [bookstore demo](http://localhost:3000/catalog) has its own API keys, credits and saved job history.
+
+Use **Check public IP** to see which address ipify observes for the selected route. This check works before you connect Brave. [IP check service](https://www.ipify.org/)
 
 ## Layout
 
